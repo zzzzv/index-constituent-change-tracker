@@ -1,0 +1,28 @@
+# 构建与运行产物
+/ict.exe
+/release/
+/backend/ict
+/backend/ict.exe
+*.test
+*.out
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/public/data/
+# 内嵌页面的构建输入，由 release 工作流复制生成
+backend/internal/web/dist/*
+!backend/internal/web/dist/.gitkeep
+
+# 数据：只提交处理过的 events/ 与 quotes/，原始 PDF/XLSX 缓存在 data/cache，不入库。
+data/cache/
+
+# 本地临时文件
+backfill.log
+*.log
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.vscode/
+.idea/

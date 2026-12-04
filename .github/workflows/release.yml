@@ -1,0 +1,94 @@
+name: release
+
+# 打 tag（v*）时产出一个自包含的 Windows exe：
+# 前端构建产物被 go:embed 进二进制，数据不进包，由用户运行 ict update 自行抓取。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 发布标签（如 v0.1.0）
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Embed frontend
+        run: |
+          rm -rf backend/internal/web/dist
+          mkdir -p backend/internal/web/dist
+          cp -r frontend/dist/. backend/internal/web/dist/
+
+      - name: Build Windows executable
+        working-directory: backend
+        run: |
+          mkdir -p ../release
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o ../release/ict.exe ./cmd/ict
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.VERSION }}
+          name: ${{ env.VERSION }}
+          generate_release_notes: true
+          body: |
+            ## 单文件版本
+
+            只包含 `ict.exe`：页面已经内嵌在二进制里，不包含任何行情数据。
+
+            ## 用法
+
+            首次运行会抓取公告与行情，把源数据写到 `data/` 下（前端数据集不落盘，由 `serve` 现场生成）：
+
+            ```bat
+            ict.exe update
+            ```
+
+            然后起站：
+
+            ```bat
+            ict.exe serve
+            ```
+
+            打开 <http://127.0.0.1:8090>。
+
+            之后每天重新运行 `ict.exe update` 即可增量更新；`ict.exe verify` 校验事件，
+            `ict.exe serve --addr 0.0.0.0:8090` 让局域网访问，`ict.exe serve --help` 查看参数。
+          files: release/ict.exe

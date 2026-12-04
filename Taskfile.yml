@@ -1,0 +1,91 @@
+version: '3'
+
+vars:
+  DATA_DIR: data
+  OUT_DIR: frontend/public/data
+
+tasks:
+  backend:build:
+    desc: 编译 ict（输出到仓库根目录）
+    dir: backend
+    cmds:
+      - go build -o ../ict.exe ./cmd/ict
+
+  backend:check:
+    desc: go vet + go test
+    dir: backend
+    cmds:
+      - go vet ./...
+      - go test ./...
+
+  frontend:install:
+    desc: 安装前端依赖
+    dir: frontend
+    cmds:
+      - pnpm install --frozen-lockfile
+
+  frontend:dev:
+    desc: 启动 Vite 开发服务器
+    dir: frontend
+    cmds:
+      - pnpm dev
+
+  frontend:build:
+    desc: 类型检查并构建前端
+    dir: frontend
+    cmds:
+      - pnpm build
+
+  dataset:
+    desc: 只用仓库内 data/ 重新生成前端数据集（不联网）
+    dir: backend
+    cmds:
+      - go run ./cmd/ict build --data ../{{.DATA_DIR}} --out ../{{.OUT_DIR}}
+
+  update:
+    desc: 增量更新事件与行情，并生成静态数据集
+    dir: backend
+    cmds:
+      - go run ./cmd/ict update --data ../{{.DATA_DIR}} --out ../{{.OUT_DIR}}
+
+  events:
+    desc: 只更新恒生公告事件（使用已有行情）
+    dir: backend
+    cmds:
+      - go run ./cmd/ict update --data ../{{.DATA_DIR}} --out ../{{.OUT_DIR}} --events-only
+
+  backfill:
+    desc: 首次/重建：从 2020-06-01 全量回补行情
+    dir: backend
+    cmds:
+      - go run ./cmd/ict update --data ../{{.DATA_DIR}} --out ../{{.OUT_DIR}} --full --since 2020-06-01
+
+  verify:
+    desc: 校验事件与行情连续性
+    dir: backend
+    cmds:
+      - go run ./cmd/ict verify --data ../{{.DATA_DIR}}
+
+  build:
+    desc: 编译后端并构建前端
+    cmds:
+      - task: backend:build
+      - task: frontend:build
+
+  serve:
+    desc: 构建前端后启动本地静态站点（数据集在启动时现场生成）
+    cmds:
+      - task: frontend:build
+      - task: serve:run
+
+  serve:run:
+    desc: 只启动本地静态站点（需已构建前端）
+    dir: backend
+    cmds:
+      - go run ./cmd/ict serve --web ../frontend/dist --data ../{{.DATA_DIR}} --addr 127.0.0.1:8090
+
+  check:
+    desc: 后端测试 + 前端构建
+    cmds:
+      - task: backend:check
+      - task: frontend:build
