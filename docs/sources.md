@@ -88,5 +88,41 @@ PDF 下载后用 `pdftotext -table` 转文本（失败回退 `-layout`），缓�
 - 首次全量：`data/quotes/history.msgpack`。
 - 日常增量：`data/quotes/daily/YYYY-MM-DD.json`，每个文件是当日所有代码的收盘/后复权收盘。
 - 事件：`data/events/<CODE>.json` 与 `data/events/_sources.json`（已处理公告 URL，避免重复下载）。
+- 挂钩基金：`data/funds/registry.json`（见第 4 节）。
 
 这些文件由 GitHub Actions 提交回仓库，因此历史不会因为重新构建而丢失。下载的原始 PDF / XLSX / 文本只缓存在 `data/cache/events/` 供复核，不入库；前端数据集由 `ict build` 生成到 `frontend/public/data`，同样是生成物，不占 `data/` 的位置。
+
+## 4. 挂钩基金
+
+### 内地基金：天天基金
+
+1. 全量基金列表：`GET https://fund.eastmoney.com/js/fundcode_search.js`
+   返回 `var r = [["000001","HXCZHH","华夏成长混合","混合型-灵活","HUAXIACHENGZHANGHUNHE"], ...]`，
+   只取代码、简称、类型。两万多只基金里先筛：
+   - 类型以 `指数型` 开头；
+   - 简称包含 `恒生` / `恒指` / `H股` / `国企`（约 300 只，排除 `恒生前海` 这家公司发行的非指数产品）。
+2. 单只基金概况：`GET https://fundmobapi.eastmoney.com/FundMApi/FundDetailInformation.ashx?FCODE=<code>`
+   返回 `INDEXCODE` / `INDEXNAME`（跟踪标的）、`FTYPE`、`ENDNAV`（净资产）、`ESTABDATE`、`JJGS`（管理人）。
+   `INDEXCODE` 与本站的指数代码完全一致（`HSI` / `HSCEI` / `HSTECH` / `HSIII` / `HSHCI`），
+   因此归类不依赖基金名称，名称只用于减少请求量。
+3. 概况按基金缓存 30 天（`fetched` 字段），只有新基金或过期记录才重新请求；列表每次 `update` 都刷新。
+
+### 港股 ETF：etnet
+
+`GET https://www.etnet.com.hk/www/eng/etf/etf_search.php?underlying=<英文指数名>`
+
+页面是服务端渲染的表格，行内依次是代码、名称、`Underlying Asset`、币种、规模等。解析后按
+`Underlying Asset` 与目标英文名精确匹配，同一产品的 HKD/RMB/USD 柜台按名称合并（保留 HKD 柜台）。
+英文名与指数的对应关系写在 `internal/funds/funds.go` 的 `hkUnderlying`。
+
+- `Hang Seng Index`：02800 / 03037 / 03115 等 3 个产品
+- `Hang Seng China Enterprises Index`：02828
+- `Hang Seng TECH Index`：03033 / 03032 / 03067 / 03088 / 02837 / 03423 等 6 个产品
+- `Hang Seng Internet & Information Technology Index`（HSIII）与 `Hang Seng Healthcare Index`（HSHCI）
+  没有港股上市 ETF，etnet 会把无效的 `underlying` 回落到全表，精确匹配后为 0 条。
+
+### 限速
+
+- `fundmobapi.eastmoney.com`：150 ms/请求，3 个并发；列表接口 400 ms。
+- `www.etnet.com.hk`：900 ms/请求，单连接。
+- 单只基金概况失败时沿用旧缓存并在 `update` 输出 warning，不阻塞行情与事件更新。

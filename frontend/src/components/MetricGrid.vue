@@ -5,6 +5,8 @@ export interface MetricItem {
   label: string
   value: string
   hint?: string
+  /** 附加一行次要数字：label 弱色，value 用强调色；muted 用于“无数据”这类空值。 */
+  extra?: { label: string; value: string; muted?: boolean }
   tone?: Tone | 'brand'
 }
 
@@ -16,7 +18,7 @@ function valueClass(item: MetricItem): string {
   if (item.tone === 'brand') return 'text-brand'
   if (item.tone === 'up') return 'text-up'
   if (item.tone === 'down') return 'text-down'
-  return 'text-ink'
+  return 'text-brand-deep'
 }
 </script>
 
@@ -31,6 +33,15 @@ function valueClass(item: MetricItem): string {
       <p class="label">{{ item.label }}</p>
       <p class="num mt-1 text-[17px] font-semibold tracking-tight" :class="valueClass(item)">
         {{ item.value }}
+      </p>
+      <p v-if="item.extra" class="num mt-0.5 text-[11.5px] font-medium text-ink-soft">
+        {{ item.extra.label }}
+        <span
+          class="font-semibold"
+          :class="item.extra.muted ? 'text-ink-mute' : 'text-brand-deep'"
+        >
+          {{ item.extra.value }}
+        </span>
       </p>
       <p v-if="item.hint" class="mt-0.5 text-[11px] text-ink-mute">{{ item.hint }}</p>
     </div>

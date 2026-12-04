@@ -14,6 +14,7 @@ import (
 
 	"github.com/vmihailenco/msgpack/v5"
 
+	"index-tracker/internal/funds"
 	"index-tracker/internal/model"
 	"index-tracker/internal/store"
 )
@@ -35,6 +36,7 @@ type IndexEntry struct {
 	File       string `json:"file"`
 	HasWeights bool   `json:"hasWeights"`
 	EventCount int    `json:"eventCount"`
+	FundCount  int    `json:"fundCount"`
 	FirstEvent int    `json:"firstEvent,omitempty"`
 	LastEvent  int    `json:"lastEvent,omitempty"`
 }
@@ -47,6 +49,7 @@ type Manifest struct {
 	Start       int          `json:"start"`
 	Calendar    string       `json:"calendar"`
 	Stocks      string       `json:"stocks"`
+	Funds       string       `json:"funds"`
 	Indices     []IndexEntry `json:"indices"`
 	Warnings    []string     `json:"warnings"`
 }
@@ -107,8 +110,16 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 		Start:       int(calendar[0]),
 		Calendar:    "calendar.msgpack",
 		Stocks:      "stocks.msgpack",
+		Funds:       "funds.json",
 		Warnings:    append([]string{}, opt.Warnings...),
 	}
+
+	// 挂钩基金：注册表由 ict update 抓取，这里只读 data/funds/registry.json。
+	fundCounts, fundWarnings, err := writeFunds(opt.DataDir, opt.OutDir, manifest.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	manifest.Warnings = append(manifest.Warnings, fundWarnings...)
 
 	// 日历
 	if err := writeMsgpack(filepath.Join(opt.OutDir, "calendar.msgpack"), &calendarFile{V: 1, Dates: int32Bytes(calendar)}); err != nil {
@@ -179,7 +190,14 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 		if err := writeMsgpack(filepath.Join(opt.OutDir, "index", def.Code+".msgpack"), &file); err != nil {
 			return nil, err
 		}
-		entry := IndexEntry{Code: def.Code, Name: def.Name, File: name, HasWeights: def.HasFull, EventCount: len(list)}
+		entry := IndexEntry{
+			Code:       def.Code,
+			Name:       def.Name,
+			File:       name,
+			HasWeights: def.HasFull,
+			EventCount: len(list),
+			FundCount:  fundCounts[def.Code],
+		}
 		if len(list) > 0 {
 			entry.FirstEvent = list[0].EffectiveDate
 			entry.LastEvent = list[len(list)-1].EffectiveDate
@@ -407,6 +425,46 @@ func writeMsgpack(path string, value any) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// fundsDoc 是前端读取的 funds.json：按指数分组的挂钩基金列表。
+type fundsDoc struct {
+	V         int                       `json:"v"`
+	AsOf      int                       `json:"asOf"`
+	UpdatedAt string                    `json:"updatedAt,omitempty"`
+	Indices   map[string][]funds.Record `json:"indices"`
+}
+
+func writeFunds(dataDir, outDir string, asOf int) (map[string]int, []string, error) {
+	counts := map[string]int{}
+	doc := fundsDoc{V: 1, AsOf: asOf, Indices: map[string][]funds.Record{}}
+	var warnings []string
+
+	reg, err := funds.Load(dataDir)
+	if err != nil {
+		warnings = append(warnings, "挂钩基金注册表读取失败: "+err.Error())
+	} else {
+		doc.UpdatedAt = reg.UpdatedAt
+		for _, def := range model.Indices {
+			records := reg.IndexRecords(def.Code)
+			doc.Indices[def.Code] = records
+			counts[def.Code] = len(records)
+		}
+	}
+
+	raw, err := json.MarshalIndent(doc, "", " ")
+	if err != nil {
+		return nil, warnings, err
+	}
+	target := filepath.Join(outDir, "funds.json")
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+		return nil, warnings, err
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		return nil, warnings, err
+	}
+	return counts, warnings, nil
 }
 
 func int32Bytes(dates []model.Date) []byte {

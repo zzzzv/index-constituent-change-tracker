@@ -8,6 +8,7 @@ export interface IndexEntry {
   file: string
   hasWeights: boolean
   eventCount: number
+  fundCount: number
   firstEvent?: number
   lastEvent?: number
 }
@@ -19,8 +20,31 @@ export interface Manifest {
   start: number
   calendar: string
   stocks: string
+  funds: string
   indices: IndexEntry[]
   warnings: string[]
+}
+
+/** 挂钩同一指数的基金或港股 ETF。 */
+export interface Fund {
+  code: string
+  name: string
+  market: 'hk' | 'sh' | 'sz' | 'of'
+  kind: string
+  index: string
+  indexName?: string
+  company?: string
+  currency?: string
+  size?: number
+  since?: number
+  counters?: number
+}
+
+export interface FundsData {
+  v: number
+  asOf: number
+  updatedAt?: string
+  indices: Record<string, Fund[]>
 }
 
 export interface Member {
@@ -180,8 +204,43 @@ export function loadManifest(): Promise<Manifest> {
     start: Number(raw.start ?? 0),
     calendar: String(raw.calendar ?? 'calendar.msgpack'),
     stocks: String(raw.stocks ?? 'stocks.msgpack'),
+    funds: String(raw.funds ?? 'funds.json'),
     indices: (raw.indices as IndexEntry[]) ?? [],
     warnings: (raw.warnings as string[]) ?? [],
+  }))
+}
+
+function asFunds(raw: unknown): Record<string, Fund[]> {
+  const out: Record<string, Fund[]> = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [code, list] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue
+    out[code] = list.map((item) => {
+      const f = item as Record<string, unknown>
+      return {
+        code: String(f.code ?? ''),
+        name: String(f.name ?? ''),
+        market: String(f.market ?? 'of') as Fund['market'],
+        kind: String(f.kind ?? '指数'),
+        index: String(f.index ?? code),
+        indexName: f.indexName ? String(f.indexName) : undefined,
+        company: f.company ? String(f.company) : undefined,
+        currency: f.currency ? String(f.currency) : undefined,
+        size: f.size === undefined ? undefined : Number(f.size),
+        since: f.since === undefined ? undefined : Number(f.since),
+        counters: f.counters === undefined ? undefined : Number(f.counters),
+      }
+    })
+  }
+  return out
+}
+
+export function loadFunds(manifest: Manifest): Promise<FundsData> {
+  return loadJson(manifest.funds, (raw) => ({
+    v: Number(raw.v ?? 0),
+    asOf: Number(raw.asOf ?? 0),
+    updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
+    indices: asFunds(raw.indices),
   }))
 }
 

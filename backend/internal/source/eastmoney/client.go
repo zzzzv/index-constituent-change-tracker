@@ -41,9 +41,13 @@ func New(concurrency int) *Client {
 		concurrency = 1
 	}
 	return &Client{
-		HTTP:    &http.Client{Timeout: 25 * time.Second},
-		Limiter: ratelimit.New(400*time.Millisecond, map[string]time.Duration{Host: 350 * time.Millisecond}),
-		sem:     make(chan struct{}, concurrency),
+		HTTP: &http.Client{Timeout: 25 * time.Second},
+		Limiter: ratelimit.New(400*time.Millisecond, map[string]time.Duration{
+			Host:           350 * time.Millisecond,
+			fundListHost:   400 * time.Millisecond,
+			fundDetailHost: 150 * time.Millisecond,
+		}),
+		sem: make(chan struct{}, concurrency),
 	}
 }
 

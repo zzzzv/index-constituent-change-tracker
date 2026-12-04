@@ -8,11 +8,12 @@ data/
   events/_sources.json      已处理的公告 URL（提交）
   quotes/history.msgpack    全量行情面板（提交）
   quotes/daily/YYYY-MM-DD.json  每日增量切片（提交）
+  funds/registry.json       挂钩基金注册表（提交）
   meta.json                 最近一次构建时间、asOf、warnings（提交）
   cache/events/             原始 PDF / XLSX / pdftotext 文本（gitignore）
 ```
 
-仓库只提交解析后的 `events/`、`quotes/` 与 `meta.json`；原始公告缓存不入库。前端数据集由 `ict build` 生成到 `frontend/public/data`（`ict serve` 时则在临时目录现场生成），同样不入库。
+仓库只提交解析后的 `events/`、`quotes/`、`funds/` 与 `meta.json`；原始公告缓存不入库。前端数据集由 `ict build` 生成到 `frontend/public/data`（`ict serve` 时则在临时目录现场生成），同样不入库。
 
 ## 事件文件
 
@@ -65,8 +66,9 @@ data/
   "start": 20210104,
   "calendar": "calendar.msgpack",
   "stocks": "stocks.msgpack",
+  "funds": "funds.json",
   "indices": [
-    { "code": "HSI", "name": "恒生指数", "file": "index/HSI.msgpack", "hasWeights": true, "eventCount": 24, "firstEvent": 20210315, "lastEvent": 20261207 }
+    { "code": "HSI", "name": "恒生指数", "file": "index/HSI.msgpack", "hasWeights": true, "eventCount": 24, "fundCount": 28, "firstEvent": 20210315, "lastEvent": 20261207 }
   ],
   "warnings": []
 }
@@ -113,6 +115,61 @@ data/
 ```
 
 指数文件里的事件是经过过滤的：只保留 `effectiveDate >= start` 的事件；若某只成分在行情里完全缺失，会从 Before/After 权重中剔除并写入 `manifest.warnings`。
+
+### funds/registry.json
+
+```json
+{
+  "v": 1,
+  "updatedAt": "2026-12-04T16:10:08Z",
+  "funds": {
+    "513180": {
+      "code": "513180",
+      "name": "恒生科技ETF华夏",
+      "market": "sh",
+      "kind": "ETF",
+      "index": "HSTECH",
+      "indexName": "恒生科技指数",
+      "company": "华夏基金",
+      "size": 382.85,
+      "since": 20210518,
+      "fetched": 20261205
+    },
+    "02800": {
+      "code": "02800",
+      "name": "TRACKER FUND",
+      "market": "hk",
+      "kind": "ETF",
+      "index": "HSI",
+      "indexName": "恒生指数",
+      "currency": "HKD",
+      "counters": 2
+    }
+  }
+}
+```
+
+- `market`：`hk` 港股、`sh` / `sz` 内地场内、`of` 场外；`kind` 为 ETF / LOF / 联接 / 增强 / 指数。
+- `index` 是基金概况里的跟踪指数代码；不在这 5 个指数里的记录也会留在表里作为缓存，但不会进入前端数据集。
+- `size` 是最新报告期净资产（亿元）；港股 ETF 没有该字段。`fetched` 是内地基金概况的抓取日期，超过 30 天会重抓。
+- 港股同一产品的 HKD/RMB/USD 柜台合并为一条，`counters` 记录柜台数。
+
+### funds.json
+
+```json
+{
+  "v": 1,
+  "asOf": 20261204,
+  "updatedAt": "2026-12-04T16:10:08Z",
+  "indices": {
+    "HSTECH": [
+      { "code": "513180", "name": "恒生科技ETF华夏", "market": "sh", "kind": "ETF", "index": "HSTECH", "size": 382.85 }
+    ]
+  }
+}
+```
+
+只包含跟踪 5 个指数的记录，按 `size` 降序；没有规模时排在后面。该文件由 `ict build` 从 `data/funds/registry.json` 生成，不访问网络。
 
 ## 收益口径
 

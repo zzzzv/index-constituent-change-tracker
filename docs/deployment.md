@@ -13,7 +13,8 @@ backend/                 Go：update / build / verify / serve
   cmd/ict/               命令行入口
   internal/source/       行情（东方财富 / 腾讯 / 雪球）、恒生公告（PDF/XLSX）解析
   internal/store/        data/quotes 下的 history.msgpack + 每日增量切片
-  internal/dataset/      日历对齐、拆股修正、列式 MessagePack、manifest
+  internal/funds/        挂钩基金注册表（天天基金 / etnet）
+  internal/dataset/      日历对齐、拆股修正、列式 MessagePack、manifest、funds.json
   internal/events/       事件发现、合并、审计文件
   internal/web/          内嵌前端产物（下载版单文件 exe）
 frontend/                Vue 3 + Vite + Tailwind + ECharts
@@ -24,6 +25,7 @@ data/
   events/<CODE>.json     解析后的调整事件（提交，可审计）
   quotes/history.msgpack 2020-06 起的行情面板（提交）
   quotes/daily/YYYY-MM-DD.json  每日增量切片（提交）
+  funds/registry.json    挂钩基金注册表（提交）
   meta.json              最近一次更新的时间与 asOf（提交）
   cache/                 下载的原始 PDF / XLSX / pdftotext 文本（不入库）
 docs/                    数据源、口径、部署说明
@@ -51,7 +53,7 @@ cd frontend && pnpm build && cd ..
 cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --addr 127.0.0.1:8090
 ```
 
-打开 <http://127.0.0.1:8090>。`serve` 不指定 `--dataset` 时会在临时目录现场生成数据集，因此 `data/` 下只有一套源数据。装了 [Task](https://taskfile.dev/) 的话，对应 `task backfill`、`task verify`、`task build`、`task serve`。
+打开 <http://127.0.0.1:8090>。`serve` 不指定 `--dataset` 时会在临时目录现场生成数据集，因此 `data/` 下只有一套源数据。装了 [Task](https://taskfile.dev/) 的话，对应 `task backfill`、`task verify`、`task build`、`task serve`。需要局域网内其他设备访问时，把监听地址改成 `0.0.0.0`：`task serve ADDR=0.0.0.0:8090`。
 
 ## 前端开发（热更新）
 
@@ -74,9 +76,11 @@ cd backend && go run ./cmd/ict update
 
 1. 拉取恒生媒体中心公告清单，解析新增的旗舰 PDF 与主题 XLSX，写回 `data/events/`；
 2. 对所有历史成分股与 5 个指数补尾部行情，把新日期的增量写到 `data/quotes/daily/`；
-3. 刷新 `data/meta.json` 的时间与 asOf。
+3. 增量刷新 `data/funds/registry.json`（新基金、到期概况、港股 ETF）；
+4. 刷新 `data/meta.json` 的时间与 asOf。
 
 `update` 默认只维护数据；需要同时产出前端数据集时加 `--out ../frontend/public/data`（在 `backend/` 下运行时）。
+`--skip-funds` 可跳过第 3 步（例如只想补行情时）。
 
 原始公告 PDF / XLSX 与 pdftotext 文本缓存在 `data/cache/events/`，不随仓库提交。
 
@@ -101,7 +105,7 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 
 - 触发：工作日 UTC 09:40（香港 17:40）定时、手动 `workflow_dispatch`。
 - 权限：`contents: write`。
-- 步骤：Go + poppler → 后端测试 → `ict update` → `ict verify` → 提交 `data/events`、`data/quotes`、`data/meta.json`。
+- 步骤：Go + poppler → 后端测试 → `ict update` → `ict verify` → 提交 `data/events`、`data/quotes`、`data/funds`、`data/meta.json`。
 - `ict update` 与 `ict verify` 都是 `continue-on-error`，抓取失败时仍提交已完成的部分；没有 diff 时不产生提交。
 
 ### `pages.yml`：只发布页面
@@ -130,6 +134,7 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 - 全量回补写 `data/quotes/history.msgpack`（约数 MB），一次性提交。
 - 日常 `update` 只新增 `data/quotes/daily/YYYY-MM-DD.json`（十几到几十 KB），避免每天重写大文件。
 - 新增/修改的公告事件写 `data/events/`；原始 PDF/XLSX 只在本地 `data/cache/events/` 缓存，**不入库**，data 工作流也不会提交它。
+- 挂钩基金注册表 `data/funds/registry.json` 只在内容变化时重写（基金概况 30 天轮换、港股产品变动），日常不会每天产生 diff。
 - 如果某个代码在下次运行时才抓取成功，`update` 会检测到新代码并重写 `history.msgpack`，保证面板完整。
 
 ## 排错

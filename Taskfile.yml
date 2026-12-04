@@ -3,6 +3,7 @@ version: '3'
 vars:
   DATA_DIR: data
   OUT_DIR: frontend/public/data
+  ADDR: 127.0.0.1:8090
 
 tasks:
   backend:build:
@@ -73,16 +74,16 @@ tasks:
       - task: frontend:build
 
   serve:
-    desc: 构建前端后启动本地静态站点（数据集在启动时现场生成）
+    desc: 构建前端后启动本地静态站点（数据集在启动时现场生成；ADDR=0.0.0.0:8090 可对外监听）
     cmds:
       - task: frontend:build
       - task: serve:run
 
   serve:run:
-    desc: 只启动本地静态站点（需已构建前端）
+    desc: 只启动本地静态站点（需已构建前端；ADDR 可覆盖监听地址）
     dir: backend
     cmds:
-      - go run ./cmd/ict serve --web ../frontend/dist --data ../{{.DATA_DIR}} --addr 127.0.0.1:8090
+      - go run ./cmd/ict serve --web ../frontend/dist --data ../{{.DATA_DIR}} --addr {{.ADDR}}
 
   check:
     desc: 后端测试 + 前端构建

@@ -53,7 +53,7 @@ func usage() {
 
 用法:
   ict update  [--data data] [--out DIR] [--since 2020-06-01] [--full] [--limit N]
-              [--skip-events] [--skip-quotes] [--events-only] [--concurrency 3] [--interval 350]
+              [--skip-events] [--skip-quotes] [--skip-funds] [--events-only] [--concurrency 3] [--interval 350]
               [--source auto|eastmoney|tencent|xueqiu]
   ict build   [--data data] [--out frontend/public/data] [--since 2020-06-01]
   ict serve   [--addr 127.0.0.1:8090] [--web DIR] [--data data] [--dataset DIR] [--since 2020-06-01]

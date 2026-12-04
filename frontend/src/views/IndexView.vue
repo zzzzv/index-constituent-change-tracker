@@ -8,8 +8,8 @@ import MetricGrid from '@/components/MetricGrid.vue'
 import type { MetricItem } from '@/components/MetricGrid.vue'
 import PerformanceTable from '@/components/PerformanceTable.vue'
 import WarningBar from '@/components/WarningBar.vue'
-import type { Event, IndexData, IndexEntry, Manifest, StocksData } from '@/data/decode'
-import { loadCalendar, loadIndex, loadManifest, loadStocks } from '@/data/decode'
+import type { Event, Fund, FundsData, IndexData, IndexEntry, Manifest, StocksData } from '@/data/decode'
+import { loadCalendar, loadFunds, loadIndex, loadManifest, loadStocks } from '@/data/decode'
 import type { EventPerformanceResult, GroupPerformance, MemberPerformance } from '@/lib/analysis'
 import { HORIZONS, analyzeEventPerformance, simulateCounterfactual } from '@/lib/analysis'
 import {
@@ -41,11 +41,14 @@ const manifest = ref<Manifest | null>(null)
 const calendar = ref<number[]>([])
 const indexData = ref<IndexData | null>(null)
 const stocks = ref<StocksData | null>(null)
+const funds = ref<FundsData | null>(null)
 const error = ref('')
 const loading = ref(true)
 const stocksLoading = ref(false)
+const fundsLoading = ref(false)
+const fundsError = ref('')
 
-const tab = ref<'counterfactual' | 'events'>('counterfactual')
+const tab = ref<'counterfactual' | 'events' | 'funds'>('counterfactual')
 const selectedId = ref<string | null>(null)
 const expandedId = ref<string | null>(null)
 const field = ref<'price' | 'total'>('price')
@@ -101,6 +104,98 @@ const selectedEvent = computed<Event | null>(() => {
   if (explicit) return explicit
   return list.find((event) => event.effectiveDate <= asOf.value) ?? list[0] ?? null
 })
+
+const fundFilter = ref<'all' | 'hk' | 'etf' | 'of'>('all')
+
+const indexFunds = computed<Fund[]>(() => funds.value?.indices[code.value] ?? [])
+
+const fundRows = computed<Fund[]>(() => {
+  const list = indexFunds.value.filter((fund) => {
+    if (fundFilter.value === 'hk') return fund.market === 'hk'
+    if (fundFilter.value === 'etf') return fund.market === 'sh' || fund.market === 'sz'
+    if (fundFilter.value === 'of') return fund.market === 'of'
+    return true
+  })
+  return [...list].sort((a, b) => {
+    const ah = a.market === 'hk' ? 1 : 0
+    const bh = b.market === 'hk' ? 1 : 0
+    if (ah !== bh) return ah - bh
+    return (b.size ?? -1) - (a.size ?? -1) || a.code.localeCompare(b.code)
+  })
+})
+
+const fundSummary = computed(() => {
+  const all = indexFunds.value
+  const onshore = all.filter((fund) => fund.market === 'sh' || fund.market === 'sz').length
+  const offExchange = all.filter((fund) => fund.market === 'of').length
+  const hk = all.filter((fund) => fund.market === 'hk').length
+  return { total: all.length, onshore, offExchange, hk }
+})
+
+const fundMetrics = computed<MetricItem[]>(() => {
+  const summary = fundSummary.value
+  const all = indexFunds.value
+  const hk = all.filter((fund) => fund.market === 'hk')
+  const onshore = all.filter((fund) => fund.market === 'sh' || fund.market === 'sz')
+  const offExchange = all.filter((fund) => fund.market === 'of')
+  return [
+    {
+      label: '挂钩基金',
+      value: `${fmtInt(summary.total)} 只`,
+      extra: sizeExtra(all),
+      hint: '含场外联接份额',
+    },
+    {
+      label: '港股 ETF',
+      value: `${fmtInt(summary.hk)} 只`,
+      extra: sizeExtra(hk),
+      hint: '多柜台已合并',
+    },
+    {
+      label: '内地场内',
+      value: `${fmtInt(summary.onshore)} 只`,
+      extra: sizeExtra(onshore),
+      hint: 'ETF / LOF',
+    },
+    {
+      label: '场外',
+      value: `${fmtInt(summary.offExchange)} 只`,
+      extra: sizeExtra(offExchange),
+      hint: '联接与指数基金',
+    },
+  ]
+})
+
+/**
+ * 规模累计只统计有规模的份额；有缺失时用 > 表示下限，
+ * 全部缺失（如港股 ETF）直接写“无数据”。
+ */
+function fundSizeOf(list: Fund[]): { text: string; missing: boolean } {
+  const known = list.filter((fund) => (fund.size ?? 0) > 0)
+  if (!known.length) return { text: '无数据', missing: true }
+  const total = known.reduce((sum, fund) => sum + (fund.size ?? 0), 0)
+  const prefix = known.length < list.length ? '>' : ''
+  return { text: `${prefix}${fmtPrice(total)} 亿`, missing: false }
+}
+
+function sizeExtra(list: Fund[]) {
+  const { text, missing } = fundSizeOf(list)
+  return { label: '规模累计', value: text, muted: missing }
+}
+
+function fundMarketLabel(fund: Fund): string {
+  if (fund.market === 'hk') return '港股'
+  if (fund.market === 'sh') return '上交所'
+  if (fund.market === 'sz') return '深交所'
+  return '场外'
+}
+
+function fundLink(fund: Fund): string {
+  if (fund.market === 'hk') {
+    return `https://www.etnet.com.hk/www/eng/etf/etf_detail.php?etfcode=${fund.code}`
+  }
+  return `https://fund.eastmoney.com/${fund.code}.html`
+}
 
 const counterfactual = computed(() => {
   if (tab.value !== 'counterfactual') return null
@@ -505,6 +600,19 @@ async function ensureStocks() {
   }
 }
 
+async function ensureFunds() {
+  if (funds.value || !manifest.value || fundsLoading.value) return
+  fundsLoading.value = true
+  fundsError.value = ''
+  try {
+    funds.value = await loadFunds(manifest.value)
+  } catch (err) {
+    fundsError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    fundsLoading.value = false
+  }
+}
+
 // 点击卡片：选中该事件，并展开/收起它的调整明细。
 function toggleEvent(event: Event) {
   selectedId.value = event.id
@@ -523,6 +631,7 @@ function eventKindClass(event: Event): string {
 
 watch([tab, selectedId], () => {
   if (tab.value === 'events') void ensureStocks()
+  if (tab.value === 'funds') void ensureFunds()
 })
 
 onMounted(async () => {
@@ -601,6 +710,14 @@ onMounted(async () => {
               >
                 调整事件
               </button>
+              <button
+                type="button"
+                class="rounded-full px-3.5 py-1.5 transition-colors"
+                :class="tab === 'funds' ? 'bg-white text-brand shadow-sm' : 'text-ink-soft hover:text-brand'"
+                @click="tab = 'funds'"
+              >
+                挂钩基金
+              </button>
             </div>
             <span v-if="!entry?.hasWeights" class="text-[11px] text-ink-mute">
               该指数无完整官方权重，仅提供成分表现
@@ -611,14 +728,18 @@ onMounted(async () => {
 
       <WarningBar v-if="manifest?.warnings?.length" :warnings="manifest.warnings" />
       <div
-        v-if="eventWarnings.length"
+        v-if="tab !== 'funds' && eventWarnings.length"
         class="rounded-card border border-warn/30 bg-warn/[0.07] px-4 py-3 text-[12.5px] leading-relaxed text-[#8a5a05]"
       >
         <p v-for="message in eventWarnings" :key="message">· {{ message }}</p>
       </div>
 
-      <div class="grid gap-4 lg:grid-cols-[304px_minmax(0,1fr)] lg:items-start">
-        <aside class="card flex flex-col overflow-hidden lg:sticky lg:top-[4.5rem]">
+      <div
+        :class="
+          tab === 'funds' ? '' : 'grid gap-4 lg:grid-cols-[304px_minmax(0,1fr)] lg:items-start'
+        "
+      >
+        <aside v-if="tab !== 'funds'" class="card flex flex-col overflow-hidden lg:sticky lg:top-[4.5rem]">
           <div class="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <h2 class="text-[13.5px] font-semibold">调整事件</h2>
             <span class="text-[11px] text-ink-mute">{{ eventList.length }} 次</span>
@@ -748,7 +869,7 @@ onMounted(async () => {
 
         <div class="min-w-0 space-y-5">
           <section
-            v-if="selectedEvent && !loading && !stocksLoading"
+            v-if="selectedEvent && tab !== 'funds' && !loading && !stocksLoading"
             class="card flex flex-wrap items-center justify-between gap-x-5 gap-y-2 px-4 py-3 sm:px-5"
           >
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px]">
@@ -793,9 +914,141 @@ onMounted(async () => {
             </a>
           </section>
 
-          <div v-if="loading || stocksLoading" class="card grid h-64 place-items-center text-[13px] text-ink-mute">
+          <div
+            v-if="loading || (stocksLoading && tab !== 'funds')"
+            class="card grid h-64 place-items-center text-[13px] text-ink-mute"
+          >
             正在解码行情面板…
           </div>
+
+          <template v-else-if="tab === 'funds'">
+            <MetricGrid v-if="!fundsLoading && indexFunds.length" :items="fundMetrics" :columns="4" />
+
+            <section class="card p-4 sm:p-5">
+              <div class="mb-3 flex flex-wrap items-end justify-between gap-3">
+                <div class="min-w-0">
+                  <h2 class="text-[15px] font-semibold">
+                    挂钩 {{ entry?.name ?? code }} 的基金
+                  </h2>
+                  <p class="mt-0.5 text-[12px] leading-relaxed text-ink-mute">
+                    港股 ETF 来自 etnet，内地基金按基金概况里的“跟踪标的”归类；规模为最新报告期净资产。
+                    港股同一产品的多柜台已合并，括号内为柜台数。
+                  </p>
+                </div>
+                <div class="flex rounded-full border border-line bg-canvas p-0.5 text-[12px]">
+                  <button
+                    type="button"
+                    class="rounded-full px-3 py-1 transition-colors"
+                    :class="fundFilter === 'all' ? 'bg-white text-brand shadow-sm' : 'text-ink-soft'"
+                    @click="fundFilter = 'all'"
+                  >
+                    全部 {{ fundSummary.total }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-full px-3 py-1 transition-colors"
+                    :class="fundFilter === 'hk' ? 'bg-white text-brand shadow-sm' : 'text-ink-soft'"
+                    @click="fundFilter = 'hk'"
+                  >
+                    港股 {{ fundSummary.hk }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-full px-3 py-1 transition-colors"
+                    :class="fundFilter === 'etf' ? 'bg-white text-brand shadow-sm' : 'text-ink-soft'"
+                    @click="fundFilter = 'etf'"
+                  >
+                    内地场内 {{ fundSummary.onshore }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-full px-3 py-1 transition-colors"
+                    :class="fundFilter === 'of' ? 'bg-white text-brand shadow-sm' : 'text-ink-soft'"
+                    @click="fundFilter = 'of'"
+                  >
+                    场外 {{ fundSummary.offExchange }}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                v-if="fundsLoading"
+                class="grid h-40 place-items-center text-[13px] text-ink-mute"
+              >
+                正在读取基金清单…
+              </div>
+              <div
+                v-else-if="fundsError"
+                class="rounded-card border border-up/30 bg-up/[0.05] px-4 py-4 text-[12.5px] text-up"
+              >
+                {{ fundsError }}
+              </div>
+              <div
+                v-else-if="!fundRows.length"
+                class="grid h-40 place-items-center text-center text-[13px] text-ink-mute"
+              >
+                <div>
+                  <p>暂无收录。</p>
+                  <p v-if="!indexFunds.length" class="mt-1 text-[12px]">
+                    先运行 <code class="rounded bg-canvas px-1 py-0.5 font-mono">ict update</code>
+                    抓取挂钩基金清单。
+                  </p>
+                </div>
+              </div>
+              <div v-else class="overflow-x-auto scroll-thin">
+                <table class="w-full min-w-[760px] border-collapse">
+                  <thead>
+                    <tr class="border-b border-line">
+                      <th class="table-head pl-1">代码</th>
+                      <th class="table-head">名称</th>
+                      <th class="table-head">类型</th>
+                      <th class="table-head">市场</th>
+                      <th class="table-head text-right">规模（亿元）</th>
+                      <th class="table-head text-right">成立</th>
+                      <th class="table-head">管理人</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="fund in fundRows"
+                      :key="fund.code"
+                      class="border-b border-line/60 last:border-0"
+                    >
+                      <td class="table-cell pl-1">
+                        <a
+                          :href="fundLink(fund)"
+                          target="_blank"
+                          rel="noreferrer"
+                          class="font-mono text-[11.5px] text-brand underline decoration-dotted underline-offset-2"
+                        >
+                          {{ fund.code }}
+                        </a>
+                      </td>
+                      <td class="table-cell">
+                        <span class="font-medium text-ink">{{ fund.name }}</span>
+                        <span v-if="fund.counters && fund.counters > 1" class="ml-2 text-[11px] text-ink-mute">
+                          {{ fund.counters }} 个柜台
+                        </span>
+                      </td>
+                      <td class="table-cell text-ink-soft">{{ fund.kind }}</td>
+                      <td class="table-cell text-ink-soft">{{ fundMarketLabel(fund) }}</td>
+                      <td class="table-cell num text-right">
+                        {{ fund.size ? fmtPrice(fund.size) : '—' }}
+                      </td>
+                      <td class="table-cell num text-right text-ink-soft">
+                        {{ fund.since ? fmtDate(fund.since) : '—' }}
+                      </td>
+                      <td class="table-cell text-ink-soft">{{ fund.company || '—' }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p v-if="indexFunds.length" class="mt-3 text-[11px] text-ink-mute">
+                共 {{ fundSummary.total }} 只；规模为各份额最新报告期净资产，港股 ETF 不提供规模。
+              </p>
+            </section>
+          </template>
 
           <div v-else-if="!selectedEvent" class="card grid h-48 place-items-center text-[13px] text-ink-mute">
             该指数暂无已解析的调整事件。

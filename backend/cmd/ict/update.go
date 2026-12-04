@@ -14,6 +14,7 @@ import (
 
 	"index-tracker/internal/dataset"
 	"index-tracker/internal/events"
+	"index-tracker/internal/funds"
 	"index-tracker/internal/model"
 	"index-tracker/internal/source/eastmoney"
 	"index-tracker/internal/source/hsi"
@@ -31,6 +32,7 @@ func runUpdate(ctx context.Context, args []string) error {
 	limit := fs.Int("limit", 0, "只抓取前 N 个代码，用于调试")
 	skipEvents := fs.Bool("skip-events", false, "不访问恒生官网")
 	skipQuotes := fs.Bool("skip-quotes", false, "不抓取行情（只用已有数据重建数据集）")
+	skipFunds := fs.Bool("skip-funds", false, "不抓取挂钩基金（天天基金 / etnet）")
 	eventsOnly := fs.Bool("events-only", false, "只更新事件，不抓行情也不生成数据集")
 	concurrency := fs.Int("concurrency", 3, "连接数上限")
 	interval := fs.Int("interval", 0, "行情请求最小间隔（毫秒），0 用各源默认值")
@@ -110,6 +112,15 @@ func runUpdate(ctx context.Context, args []string) error {
 			return err
 		}
 		slog.Info("行情已保存", "newCodes", newCodes)
+	}
+
+	if !*skipFunds {
+		fundWarnings, err := funds.Update(ctx, *dataDir)
+		warnings = append(warnings, fundWarnings...)
+		if err != nil {
+			return err
+		}
+		slog.Info("挂钩基金已刷新")
 	}
 
 	asOf := st.HistoryMax
