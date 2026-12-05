@@ -93,7 +93,7 @@ onMounted(async () => {
             覆盖 {{ manifest?.indices.length ?? 5 }} 个指数
           </span>
           <span class="rounded-full bg-canvas px-3 py-1 font-medium text-ink-soft">
-            {{ fmtInt(manifest?.start) }} 起 · {{ fmtInt(eventTotal) }} 次调整
+            {{ fmtDate(manifest?.start) }} 起 · {{ fmtInt(eventTotal) }} 次调整
           </span>
           <span class="rounded-full bg-canvas px-3 py-1 font-medium text-ink-soft">
             数据截至 {{ asOf }}
@@ -136,9 +136,9 @@ onMounted(async () => {
     <section class="grid gap-4 md:grid-cols-3">
       <div class="card p-5">
         <p class="label text-brand">01 · 冻结指数成份</p>
-        <h3 class="mt-1.5 text-[14px] font-semibold">取消一次调整</h3>
+        <h3 class="mt-1.5 text-[14px] font-semibold">假如调整没有发生</h3>
         <p class="mt-1 text-[12.5px] leading-relaxed text-ink-soft">
-          冻结检讨前的官方权重，从生效日前一交易日开始只随价格漂移，与真实指数对比。
+          锁定检讨前的官方权重，从生效日前一交易日收盘起不再换股，只随股价漂移，与真实指数对比走势。
         </p>
       </div>
       <div class="card p-5">
