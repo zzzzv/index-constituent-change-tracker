@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "updatedAt": "2026-12-04T16:10:08Z",
+  "updatedAt": "2026-12-07T12:22:03Z",
   "funds": {
     "000071": {
       "code": "000071",
@@ -2831,16 +2831,6 @@
       "company": "南方基金",
       "since": 20261130,
       "fetched": 20261205
-    },
-    "03423": {
-      "code": "03423",
-      "name": "CMS HS TECH",
-      "market": "hk",
-      "kind": "ETF",
-      "index": "HSTECH",
-      "indexName": "恒生科技指数",
-      "currency": "HKD",
-      "counters": 1
     },
     "110031": {
       "code": "110031",
