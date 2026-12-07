@@ -10,6 +10,8 @@
 frontend/node_modules/
 frontend/dist/
 frontend/public/data/
+# data 工作流生成、推送前的工作目录（数据集走 data-dist 分支，不落在 main）
+/site-data/
 # 内嵌页面的构建输入，由 release 工作流复制生成
 backend/internal/web/dist/*
 !backend/internal/web/dist/.gitkeep

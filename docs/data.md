@@ -13,7 +13,7 @@ data/
   cache/events/             原始 PDF / XLSX / pdftotext 文本（gitignore）
 ```
 
-仓库只提交解析后的 `events/`、`quotes/`、`funds/` 与 `meta.json`；原始公告缓存不入库。前端数据集由 `ict build` 生成到 `frontend/public/data`（`ict serve` 时则在临时目录现场生成），同样不入库。
+仓库只提交解析后的 `events/`、`quotes/`、`funds/` 与 `meta.json`；原始公告缓存不入库。前端数据集由 `ict build` 生成到 `frontend/public/data`（`ict serve` 时则在临时目录现场生成），同样不进 `main`；线上的数据集放在 `data-dist` 分支，由站点按 raw 地址直接读取。
 
 ## 事件文件
 

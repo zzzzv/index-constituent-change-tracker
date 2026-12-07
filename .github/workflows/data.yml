@@ -1,7 +1,8 @@
 name: data
 
-# 只负责抓数据：更新行情与公告事件，把 data/ 提交回仓库。
-# 提交后会触发 pages 工作流用新数据重新发布；数据抓取失败不会影响站点可用性。
+# 只负责抓数据：更新行情与公告事件，把 data/ 提交回主分支；
+# 再把派生数据集推到 data-dist 分支，站点直接从 raw.githubusercontent 读取，
+# 因此数据更新不需要重新构建、发布前端。数据抓取失败不会影响站点可用性。
 
 on:
   schedule:
@@ -42,7 +43,7 @@ jobs:
         id: update
         continue-on-error: true
         working-directory: backend
-        # 只更新数据；前端数据集在 pages 构建时生成，不进入仓库。
+        # 只更新源数据；派生数据集在下一步生成后推到 data-dist 分支。
         run: go run ./cmd/ict update --data ../data
 
       - name: Verify data
@@ -63,3 +64,28 @@ jobs:
             git pull --rebase --autostash
             git push
           fi
+
+      # 生成浏览器用的列式数据集（manifest / calendar / stocks / index / funds）。
+      - name: Build site dataset
+        if: steps.update.outcome == 'success'
+        working-directory: backend
+        run: go run ./cmd/ict build --data ../data --out ../site-data
+
+      # 数据集推到一个只有单次提交的分支：站点按 data-dist 分支的 raw 地址读取，
+      # 数据每天变化也不会让仓库历史线性膨胀。
+      - name: Publish dataset branch
+        if: steps.update.outcome == 'success'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd site-data
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "数据集没有变化"
+            exit 0
+          fi
+          git commit -q -m "data: $(date -u +%Y-%m-%d)"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/data-dist

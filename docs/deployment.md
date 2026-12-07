@@ -28,6 +28,7 @@ data/
   funds/registry.json    挂钩基金注册表（提交）
   meta.json              最近一次更新的时间与 asOf（提交）
   cache/                 下载的原始 PDF / XLSX / pdftotext 文本（不入库）
+site-data/               ict build 的产物，推送到 data-dist 分支后即丢弃（不入库）
 docs/                    数据源、口径、部署说明
 ```
 
@@ -64,7 +65,9 @@ cd frontend
 pnpm dev        # http://127.0.0.1:5173
 ```
 
-`vite.config.ts` 使用 `base: './'`，页面通过 `new URL('data/...', document.baseURI)` 取数据。Vite 把 `frontend/public/data` 当作 `public/` 提供 `/data/*`，不需要后端 API；`data/` 下只保留源数据（事件、行情、meta），没有第二套派生数据。数据变了要重新跑一次 `ict build`。
+`vite.config.ts` 使用 `base: './'`，页面默认通过 `new URL('data/...', document.baseURI)` 取数据。Vite 把 `frontend/public/data` 当作 `public/` 提供 `/data/*`，不需要后端 API；`data/` 下只保留源数据（事件、行情、meta），没有第二套派生数据。数据变了要重新跑一次 `ict build`。
+
+线上（GitHub Pages）用 `VITE_DATA_BASE` 把数据基址指到 `https://raw.githubusercontent.com/<owner>/<repo>/data-dist/`，读的是 data 工作流推送的数据集分支；本地开发与 `ict serve` 不设置这个变量，仍走相对路径。想本地验证远端数据，可以 `VITE_DATA_BASE=... pnpm dev`。
 
 ## 更新数据
 
@@ -99,21 +102,23 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 
 ## GitHub Pages
 
-页面发布与数据更新拆成两个工作流，互不阻塞。
+页面发布与数据更新拆成两个工作流：数据走 `data-dist` 分支，页面只在代码变更时重建。
 
-### `data.yml`：只更新数据
+### `data.yml`：更新数据并发布数据集分支
 
 - 触发：工作日 UTC 09:40（香港 17:40）定时、手动 `workflow_dispatch`。
 - 权限：`contents: write`。
-- 步骤：Go + poppler → 后端测试 → `ict update` → `ict verify` → 提交 `data/events`、`data/quotes`、`data/funds`、`data/meta.json`。
-- `ict update` 与 `ict verify` 都是 `continue-on-error`，抓取失败时仍提交已完成的部分；没有 diff 时不产生提交。
+- 步骤：Go + poppler → 后端测试 → `ict update` → `ict verify` → 提交 `data/events`、`data/quotes`、`data/funds`、`data/meta.json` → `ict build --out site-data` → 把 `site-data/` 以单次提交 force-push 到 `data-dist` 分支。
+- `ict update` 与 `ict verify` 都是 `continue-on-error`，抓取失败时仍提交已完成的部分；没有 diff 时不产生提交。数据集只在 `ict update` 成功时重建，否则保留上一版。
+- `data-dist` 分支每次只保留一个提交，靠 force-push 覆盖，避免每天的 3-4 MB 数据集把仓库历史撑大；它不参与任何构建，只作为 raw 文件的容器。
 
 ### `pages.yml`：只发布页面
 
-- 触发：push 到 `main`（包括 data 工作流的提交）、手动 `workflow_dispatch`。
+- 触发：push 到 `main`（前端代码变更）、手动 `workflow_dispatch`。
 - 权限：`contents: read`、`pages: write`、`id-token: write`。
-- 步骤：Go + pnpm → `ict build`（只用仓库里的 `data/` 生成数据集，不访问行情接口）→ `pnpm install --frozen-lockfile` → `pnpm test` → `pnpm build` → `upload-pages-artifact` → `deploy-pages`。
-- 数据抓取失败不会影响发布：pages 始终用仓库里最后一次提交的数据构建。
+- 步骤：pnpm → `pnpm test` → `pnpm build`（注入 `VITE_DATA_BASE` 指向本仓库 `data-dist` 分支的 raw 地址）→ `upload-pages-artifact` → `deploy-pages`。
+- 不再执行 `ict build`，页面产物里也不含数据集：数据每天变化时只更新 `data-dist` 分支，不需要重新构建或部署站点。
+- 注意 data 工作流用 `GITHUB_TOKEN` 推送，不会触发 `pages`，这正好符合"数据不重建页面"；要让新数据上线，只需确认 `data-dist` 分支已更新（raw 有约 5 分钟 CDN 缓存）。
 
 仓库 Settings → Pages → Source 选择 **GitHub Actions**。线上地址：<https://zzzzv.github.io/index-constituent-change-tracker/>。
 
@@ -136,6 +141,7 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 - 新增/修改的公告事件写 `data/events/`；原始 PDF/XLSX 只在本地 `data/cache/events/` 缓存，**不入库**，data 工作流也不会提交它。
 - 挂钩基金注册表 `data/funds/registry.json` 只在内容变化时重写（基金概况 30 天轮换、港股产品变动），日常不会每天产生 diff。
 - 如果某个代码在下次运行时才抓取成功，`update` 会检测到新代码并重写 `history.msgpack`，保证面板完整。
+- 浏览器用的数据集不进 `main`：它被推到 `data-dist` 分支（每次一个提交、force-push 覆盖），站点按 raw 地址读取，`main` 的历史不会因为每日数据集而膨胀。
 
 ## 排错
 
@@ -145,6 +151,8 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 | `pdftotext: command not found` | 安装 poppler-utils；`update --skip-events` 可跳过公告解析 |
 | 行情大量 `EOF` | 多为代理/限流；稍后重跑，已成功代码会跳过；客户端对 HSI/HSCEI/HSTECH 与个股会自动降级到腾讯/雪球；HSIII/HSHCI 只支持东财与雪球 |
 | 页面白屏、数据 404 | 确认 `ict build` 成功（`data/` 里的行情与事件完整），或 `serve` 加 `--dataset` 指向一个已生成目录 |
+| 线上数据 404 | 检查 `data-dist` 分支是否存在、`manifest.json` 是否在分支根目录；首次部署前先手动跑一次 data 工作流 |
+| 线上数据延迟或加载失败 | raw.githubusercontent 有约 5 分钟 CDN 缓存；国内网络对 raw 域名不稳定时会直接请求失败，`ict.exe serve` 的本地版不受影响 |
 | Pages 子路径 404 | 检查构建是否用了 `base: './'`，以及数据是否通过 `document.baseURI` 解析 |
 
 ## 版本与缓存

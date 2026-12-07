@@ -7,7 +7,7 @@
 
 ## 两种用法
 
-**在线版**：<https://zzzzv.github.io/index-constituent-change-tracker/>，无需安装任何东西，数据在工作日收盘后自动更新。
+**在线版**：<https://zzzzv.github.io/index-constituent-change-tracker/>，无需安装任何东西，数据在工作日收盘后自动更新。页面与数据是解耦的：数据推在 `data-dist` 分支，页面直接按 `raw.githubusercontent` 地址读取，所以数据更新不会触发页面重建。
 
 **离线版**：到 [Releases](../../releases/latest) 下载 `ict.exe`，得到的是一个自带页面的单文件程序。首次运行需要联网抓一次公告与行情，之后 `serve` 只读本地文件，断网也能查看。
 

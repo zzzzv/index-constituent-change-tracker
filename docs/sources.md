@@ -90,7 +90,7 @@ PDF 下载后用 `pdftotext -table` 转文本（失败回退 `-layout`），缓�
 - 事件：`data/events/<CODE>.json` 与 `data/events/_sources.json`（已处理公告 URL，避免重复下载）。
 - 挂钩基金：`data/funds/registry.json`（见第 4 节）。
 
-这些文件由 GitHub Actions 提交回仓库，因此历史不会因为重新构建而丢失。下载的原始 PDF / XLSX / 文本只缓存在 `data/cache/events/` 供复核，不入库；前端数据集由 `ict build` 生成到 `frontend/public/data`，同样是生成物，不占 `data/` 的位置。
+这些文件由 GitHub Actions 提交回仓库，因此历史不会因为重新构建而丢失。下载的原始 PDF / XLSX / 文本只缓存在 `data/cache/events/` 供复核，不入库；前端数据集由 `ict build` 生成到 `frontend/public/data`，属于生成物，不进 `main`，线上的那一份推送在 `data-dist` 分支供站点直接读取。
 
 ## 4. 挂钩基金
 
