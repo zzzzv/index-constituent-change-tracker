@@ -360,6 +360,26 @@ func fetchQuotes(ctx context.Context, st *store.Store, sources []quoteSource, co
 // maxSourceFails 是单个源连续失败多少次后本轮回退到下一个源。
 const maxSourceFails = 5
 
+// orderSources 把该代码最近一次成功抓取的源排在最前面。
+// 同一代码的序列按源分开存，切换源等于换一条复权基准，尽量别来回跳。
+func (f *fetcher) orderSources(primary string) []quoteSource {
+	if primary == "" || len(f.sources) < 2 {
+		return f.sources
+	}
+	out := make([]quoteSource, 0, len(f.sources))
+	for _, src := range f.sources {
+		if src.Name() == primary {
+			out = append(out, src)
+		}
+	}
+	for _, src := range f.sources {
+		if src.Name() != primary {
+			out = append(out, src)
+		}
+	}
+	return out
+}
+
 type fetcher struct {
 	st       *store.Store
 	sources  []quoteSource
@@ -371,25 +391,26 @@ type fetcher struct {
 }
 
 func (f *fetcher) one(ctx context.Context, j quoteJob) error {
-	begin := f.since
-	if !f.full {
-		if last := f.st.Last(j.code); last > 0 {
-			begin = last.AddDays(1)
-		}
-	}
-	if begin > f.today {
-		return nil
-	}
 	exists := f.st.Has(j.code)
 
 	var problems []string
 	empty := false
-	for _, src := range f.sources {
+	for _, src := range f.orderSources(f.st.PrimarySource(j.code)) {
 		if !src.Supports(j.code, j.index) {
 			continue
 		}
 		if f.fails[src.Name()] >= maxSourceFails {
 			continue
+		}
+		// 每个源按自己的序列续抓：该源第一次被用到时，从 since 补齐它的整段历史。
+		begin := f.since
+		if !f.full {
+			if last := f.st.Last(j.code, src.Name()); last > 0 {
+				begin = last.AddDays(1)
+			}
+		}
+		if begin > f.today {
+			return nil
 		}
 		raw, err := src.Kline(ctx, j.code, j.index, false, begin, f.today)
 		if err != nil {

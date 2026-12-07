@@ -23,8 +23,8 @@ frontend/                Vue 3 + Vite + Tailwind + ECharts
   src/views/             概览 / 指数分析 / 口径说明
 data/
   events/<CODE>.json     解析后的调整事件（提交，可审计）
-  quotes/history.msgpack 2020-06 起的行情面板（提交）
-  quotes/daily/YYYY-MM-DD.json  每日增量切片（提交）
+  quotes/history.msgpack 2020-06 起的行情面板，按代码与数据源分桶（提交）
+  quotes/daily/YYYY-MM-DD.json  每日增量切片，每条带源名（提交）
   funds/registry.json    挂钩基金注册表（提交）
   meta.json              最近一次更新的时间与 asOf（提交）
   cache/                 下载的原始 PDF / XLSX / pdftotext 文本（不入库）
@@ -87,7 +87,7 @@ cd backend && go run ./cmd/ict update
 
 原始公告 PDF / XLSX 与 pdftotext 文本缓存在 `data/cache/events/`，不随仓库提交。
 
-只想更新事件、不碰行情时用 `--events-only`，它不会抓行情。`update` 启动时先用最近 20 天的 HSI 日线探测各行情源，可用的源按 东财 → 腾讯 → 雪球 顺序备用（`--source eastmoney|tencent|xueqiu` 可强制单个源），并用 `series.source` 记住每只股票最终用的源，避免复权口径混用。东财被限流或 WAF 拦截时，`--interval 800` 可以放慢请求；已存在的代码会从最后日期续抓，重跑即可补齐失败的代码。
+只想更新事件、不碰行情时用 `--events-only`，它不会抓行情。`update` 启动时先用最近 20 天的 HSI 日线探测各行情源，可用的源按 东财 → 腾讯 → 雪球 顺序备用（`--source eastmoney|tencent|xueqiu` 可强制单个源）。每只股票优先用上次成功的源续抓，换源时新源会自己补一段完整历史——不同源的后复权基准不同，绝不会写进同一条序列。东财被限流或 WAF 拦截时，`--interval 800` 可以放慢请求；已存在的代码会从最后日期续抓，重跑即可补齐失败的代码。
 
 ## 构建与本地起站
 
@@ -141,6 +141,8 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 - 新增/修改的公告事件写 `data/events/`；原始 PDF/XLSX 只在本地 `data/cache/events/` 缓存，**不入库**，data 工作流也不会提交它。
 - 挂钩基金注册表 `data/funds/registry.json` 只在内容变化时重写（基金概况 30 天轮换、港股产品变动），日常不会每天产生 diff。
 - 如果某个代码在下次运行时才抓取成功，`update` 会检测到新代码并重写 `history.msgpack`，保证面板完整。
+- 补历史（首次用某个源、或换源后回补）时写入的日期早于 `HistoryMax`，`update` 会自动改走重写 `history.msgpack`，不会因为只写切片而丢数据。
+- 旧的单序列数据会读成 `legacy` 桶；等某个真实源把同样长（或更长）的历史补齐后，`legacy` 在下次重写时自动丢弃。所以升级后的第一次 `update` 会为每个代码回补所选源的全量历史（约 5-10 分钟），之后恢复每日增量。
 - 浏览器用的数据集不进 `main`：它被推到 `data-dist` 分支（每次一个提交、force-push 覆盖），站点按 raw 地址读取，`main` 的历史不会因为每日数据集而膨胀。
 
 ## 排错

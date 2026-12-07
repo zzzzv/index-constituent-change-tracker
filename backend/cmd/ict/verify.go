@@ -114,7 +114,7 @@ func checkEvent(st *store.Store, code string, ev model.Event, today model.Date) 
 }
 
 func hasQuoteAfter(st *store.Store, code string, date model.Date) bool {
-	series, ok := st.Series[code]
+	series, ok := st.Pick(code)
 	if !ok || len(series.Price) == 0 {
 		return false
 	}

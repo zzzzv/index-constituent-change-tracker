@@ -130,7 +130,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 	codes := collectCodes(events)
 	stocksData := stocksFile{V: 1}
 	for _, code := range codes {
-		series, ok := st.Series[code]
+		series, ok := st.Pick(code)
 		if !ok {
 			manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("%s 在行情里缺失", code))
 			continue
@@ -150,7 +150,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 
 	// 指数
 	for _, def := range model.Indices {
-		series, ok := st.Series[def.Code]
+		series, ok := st.Pick(def.Code)
 		if !ok {
 			manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("指数 %s 没有行情", def.Code))
 			continue
@@ -218,7 +218,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 func buildCalendar(st *store.Store, start model.Date) []model.Date {
 	set := map[model.Date]bool{}
 	for _, def := range model.Indices {
-		if series, ok := st.Series[def.Code]; ok {
+		if series, ok := st.Pick(def.Code); ok {
 			for _, b := range series.Price {
 				if b.Date >= start {
 					set[b.Date] = true

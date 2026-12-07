@@ -6,8 +6,8 @@
 data/
   events/<CODE>.json        解析后的调整事件（提交）
   events/_sources.json      已处理的公告 URL（提交）
-  quotes/history.msgpack    全量行情面板（提交）
-  quotes/daily/YYYY-MM-DD.json  每日增量切片（提交）
+  quotes/history.msgpack    按「代码 → 数据源」分桶的全量行情面板（提交）
+  quotes/daily/YYYY-MM-DD.json  每日增量切片（含源，提交）
   funds/registry.json       挂钩基金注册表（提交）
   meta.json                 最近一次构建时间、asOf、warnings（提交）
   cache/events/             原始 PDF / XLSX / pdftotext 文本（gitignore）
@@ -178,6 +178,12 @@ data/
 - 指数是**价格指数**，冻结指数成份与基准都使用 `price`（不含股息）。
 - 个股 `price` 由原始收盘价按拆股因子修正：`price_t = raw_t × splitFactor_t`。
 - `total` 是后复权收盘（东财 `fqt=2`、腾讯 `hfq`、雪球 `type=after`），包含现金分红与拆股，用于“含股息”切换。
+
+### 行情按源分桶
+
+同一只股票的行情按数据源分开保存（`history.msgpack` 的 `series` 是 `代码 → 源 → 序列`），日切片里每根 bar 也带源名。原因是三个源的后复权基准互不相同：东财 `fqt=2` 的数值可能是腾讯 `hfq` 的 1.7–3.4 倍，两条基准拼在同一条序列里会让 `ratio_t = adj_t / raw_t` 假跳变，进而被误判成拆股。
+
+构建数据集时，每个代码只挑**一条**完整的源序列（日期最新优先，其次 bar 数，再其次最近成功抓取的源），绝不跨源拼接。`ict update` 优先用该代码上次成功的源续抓；该源不可用时才换源，并会为新源补齐它自己的整段历史。
 
 ### 拆股识别
 
