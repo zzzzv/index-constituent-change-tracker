@@ -1,0 +1,9 @@
+# 仓库内所有文本文件统一使用 LF：索引与工作区一致，
+# CI 与本地 Windows 检出都不再出现 "LF will be replaced by CRLF" 这类提示。
+# eol 属性优先于 core.autocrlf，因此不必再改各人的 git 全局配置。
+* text=auto eol=lf
+
+# 二进制文件：明确不做行尾转换（text=auto 靠 NUL 字节猜测，这里写死更稳）
+*.msgpack binary
+*.pdf binary
+*.xlsx binary

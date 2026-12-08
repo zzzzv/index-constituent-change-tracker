@@ -102,7 +102,7 @@ const cache = new Map<string, Promise<unknown>>()
 
 /**
  * 数据集根地址。构建时设置 VITE_DATA_BASE 表示数据托管在别处
- * （如 raw.githubusercontent 上的 data-dist 分支），页面部署后数据更新无需重建；
+ * （如 Cloudflare R2 公开桶的自定义域名），页面部署后数据更新无需重建；
  * 留空则读同目录下的 data/，供 `ict serve` 的离线模式与本地开发使用。
  */
 const DATA_BASE = (import.meta.env.VITE_DATA_BASE ?? '').trim()

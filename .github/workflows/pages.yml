@@ -1,6 +1,6 @@
 name: pages
 
-# 只负责发布页面：数据集由 data 工作流推到 data-dist 分支，站点构建时注入该分支的 raw 地址，
+# 只负责发布页面：数据集由 data 工作流推到 Cloudflare R2 公开桶，站点构建时注入该桶的自定义域名，
 # 因此数据更新不需要重建页面；只有前端代码变更（push 到 main）时才重新构建部署。
 
 on:
@@ -24,12 +24,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # 数据集不在产物里，分支缺失时宁可让发布失败（旧版本继续在线），
+      # 数据集不在产物里，数据基址没配时宁可让发布失败（旧版本继续在线），
       # 也不要部署一个取不到数据的页面。
-      - name: Check dataset branch
+      - name: Check dataset base URL
+        env:
+          DATA_BASE_URL: ${{ vars.DATA_BASE_URL }}
         run: |
-          if ! git ls-remote --exit-code --heads origin data-dist >/dev/null 2>&1; then
-            echo "::error::data-dist 分支不存在，请先手动运行一次 data 工作流生成数据集"
+          if [ -z "$DATA_BASE_URL" ]; then
+            echo "::error::未配置仓库变量 DATA_BASE_URL（R2 公开桶的自定义域名，需带结尾斜杠）"
             exit 1
           fi
 
@@ -56,8 +58,8 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         env:
-          # 数据集所在地址：data 工作流维护的 data-dist 分支。fork 后会自动指向自己的仓库。
-          VITE_DATA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/data-dist/
+          # 数据集所在地址：data 工作流维护的 R2 公开桶（自定义域名）。
+          VITE_DATA_BASE: ${{ vars.DATA_BASE_URL }}
         run: pnpm build
 
       - name: Upload Pages artifact

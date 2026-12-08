@@ -4,16 +4,16 @@
 
 ```
 data/
-  events/<CODE>.json        解析后的调整事件（提交）
-  events/_sources.json      已处理的公告 URL（提交）
-  quotes/history.msgpack    按「代码 → 数据源」分桶的全量行情面板（提交）
-  quotes/daily/YYYY-MM-DD.json  每日增量切片（含源，提交）
-  funds/registry.json       挂钩基金注册表（提交）
-  meta.json                 最近一次构建时间、asOf、warnings（提交）
-  cache/events/             原始 PDF / XLSX / pdftotext 文本（gitignore）
+  events/<CODE>.json        解析后的调整事件
+  events/_sources.json      已处理的公告 URL
+  quotes/history.msgpack    按「代码 → 数据源」分桶的全量行情面板
+  quotes/daily/YYYY-MM-DD.json  每日增量切片（含源）
+  funds/registry.json       挂钩基金注册表
+  meta.json                 最近一次构建时间、asOf、warnings
+  cache/events/             原始 PDF / XLSX / pdftotext 文本（用完即弃）
 ```
 
-仓库只提交解析后的 `events/`、`quotes/`、`funds/` 与 `meta.json`；原始公告缓存不入库。前端数据集由 `ict build` 生成到 `frontend/public/data`（`ict serve` 时则在临时目录现场生成），同样不进 `main`；线上的数据集放在 `data-dist` 分支，由站点按 raw 地址直接读取。
+仓库里不存任何数据文件：解析后的 `events/`、`quotes/`、`funds/` 与 `meta.json` 只在 Cloudflare R2 的私有桶里，原始公告缓存用完即弃。前端数据集由 `ict build` 生成到 `frontend/public/data`（`ict serve` 时则在临时目录现场生成），线上的那一份同步到 R2 公开桶，由站点按自定义域名直接读取。详见 [部署与源码运行](deployment.md#数据托管cloudflare-r2)。
 
 ## 事件文件
 

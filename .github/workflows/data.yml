@@ -1,8 +1,10 @@
 name: data
 
-# 只负责抓数据：更新行情与公告事件，把 data/ 提交回主分支；
-# 再把派生数据集推到 data-dist 分支，站点直接从 raw.githubusercontent 读取，
-# 因此数据更新不需要重新构建、发布前端。数据抓取失败不会影响站点可用性。
+# 只负责抓数据，仓库里不存任何数据文件：
+#   源数据（events/quotes/funds/meta.json）→ Cloudflare R2 私有桶，CI 每次拉下来、算完推回去；
+#   浏览器数据集（ict build 产物）→ R2 公开桶，站点按自定义域名直接读取。
+# 因此数据更新既不需要重新构建、发布前端，也不会让仓库历史增长。
+# 数据抓取失败不会影响站点可用性：公开桶里始终是上一次成功的那一版。
 
 on:
   schedule:
@@ -10,12 +12,23 @@ on:
     - cron: '40 9 * * 1-5'
   workflow_dispatch:
 
+# 不再需要写仓库，R2 凭证走 Secrets/Variables。
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: data
   cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  # aws-cli 2.23 起默认给上传加 CRC32 校验头，部分 S3 兼容实现会因此报错。
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+  SOURCE_BUCKET: ${{ vars.R2_SOURCE_BUCKET }}
+  DATA_BUCKET: ${{ vars.R2_DATA_BUCKET }}
 
 jobs:
   update:
@@ -23,8 +36,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+
+      - name: Check R2 configuration
+        run: |
+          missing=0
+          if [ -z "$R2_ENDPOINT" ]; then echo "::error::缺少仓库变量 R2_ENDPOINT"; missing=1; fi
+          if [ -z "$SOURCE_BUCKET" ]; then echo "::error::缺少仓库变量 R2_SOURCE_BUCKET"; missing=1; fi
+          if [ -z "$DATA_BUCKET" ]; then echo "::error::缺少仓库变量 R2_DATA_BUCKET"; missing=1; fi
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::error::缺少 R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY 两个 Secret"
+            missing=1
+          fi
+          exit $missing
 
       - name: Setup Go
         uses: actions/setup-go@v7
@@ -39,11 +62,29 @@ jobs:
         working-directory: backend
         run: go vet ./... && go test ./...
 
+      # 源数据以私有桶为准：先整体拉下来，再跑增量 update。
+      # 桶里还没有源数据时（首次迁移），用仓库里现有的 data/ 当种子推上去。
+      - name: Restore source data
+        run: |
+          mkdir -p data
+          if aws s3api head-object --endpoint-url "$R2_ENDPOINT" \
+               --bucket "$SOURCE_BUCKET" --key data/meta.json >/dev/null 2>&1; then
+            aws s3 sync "s3://$SOURCE_BUCKET/data/" data/ --delete \
+              --endpoint-url "$R2_ENDPOINT" --exclude "cache/*" --only-show-errors
+          else
+            if [ ! -f data/meta.json ]; then
+              echo "::error::R2 上没有源数据，工作区也没有 data/，无法初始化；请先手动跑一次全量回补"
+              exit 1
+            fi
+            echo "R2 上没有源数据，用工作区里的 data/ 作为初始种子"
+            aws s3 sync data/ "s3://$SOURCE_BUCKET/data/" \
+              --endpoint-url "$R2_ENDPOINT" --exclude "cache/*" --only-show-errors
+          fi
+
       - name: Update data
         id: update
         continue-on-error: true
         working-directory: backend
-        # 只更新源数据；派生数据集在下一步生成后推到 data-dist 分支。
         run: go run ./cmd/ict update --data ../data
 
       - name: Verify data
@@ -51,19 +92,13 @@ jobs:
         working-directory: backend
         run: go run ./cmd/ict verify --data ../data
 
-      - name: Commit data
-        if: always()
+      # 只在更新成功时回写源数据：失败的那次直接丢弃，
+      # 桶里始终等于"上一次完整成功"的状态，避免半截数据污染下一次增量。
+      - name: Upload source data
+        if: steps.update.outcome == 'success'
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/events data/quotes data/funds data/meta.json
-          if git diff --cached --quiet; then
-            echo "没有数据变化"
-          else
-            git commit -m "data: update $(date -u +%Y-%m-%d)"
-            git pull --rebase --autostash
-            git push
-          fi
+          aws s3 sync data/ "s3://$SOURCE_BUCKET/data/" --delete \
+            --endpoint-url "$R2_ENDPOINT" --exclude "cache/*" --only-show-errors
 
       # 生成浏览器用的列式数据集（manifest / calendar / stocks / index / funds）。
       - name: Build site dataset
@@ -71,21 +106,11 @@ jobs:
         working-directory: backend
         run: go run ./cmd/ict build --data ../data --out ../site-data
 
-      # 数据集推到一个只有单次提交的分支：站点按 data-dist 分支的 raw 地址读取，
-      # 数据每天变化也不会让仓库历史线性膨胀。
-      - name: Publish dataset branch
+      # 公开桶根目录就是站点读的数据集：删除的指数文件靠 --delete 清掉，
+      # 前端取数据带 cache: 'no-cache'，这里 5 分钟的 Cache-Control 只影响边缘缓存与 304 命中。
+      - name: Publish dataset
         if: steps.update.outcome == 'success'
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd site-data
-          git init -q
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "数据集没有变化"
-            exit 0
-          fi
-          git commit -q -m "data: $(date -u +%Y-%m-%d)"
-          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/data-dist
+          aws s3 sync site-data/ "s3://$DATA_BUCKET/" --delete \
+            --endpoint-url "$R2_ENDPOINT" --only-show-errors \
+            --cache-control "public, max-age=300"
