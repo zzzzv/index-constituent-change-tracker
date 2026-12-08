@@ -29,7 +29,7 @@ describe.skipIf(!ready)('decode 数据集加载', () => {
     const manifest = await loadManifest()
     expect(manifest.schema).toBe(1)
     expect(manifest.asOf).toBeGreaterThan(20200101)
-    expect(manifest.indices.length).toBe(5)
+    expect(manifest.indices.length).toBe(7)
     expect(manifest.calendar).toBe('calendar.msgpack')
     expect(manifest.stocks).toBe('stocks.msgpack')
   })
@@ -61,7 +61,9 @@ describe.skipIf(!ready)('decode 数据集加载', () => {
       expect(index.code).toBe(entry.code)
       expect(index.bars.close.length).toBeGreaterThan(0)
       expect(index.events.length).toBe(entry.eventCount)
-      expect(index.events[0].effectiveDate).toBeGreaterThan(20200101)
+      if (index.events.length) {
+        expect(index.events[0].effectiveDate).toBeGreaterThan(20200101)
+      }
     }
   })
 })

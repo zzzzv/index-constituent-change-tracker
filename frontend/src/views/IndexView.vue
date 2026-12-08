@@ -621,11 +621,20 @@ function toggleEvent(event: Event) {
 
 function eventKindLabel(event: Event): string {
   if (event.kind === 'thematic') return '主题'
+  if (event.kind === 'semi-annual') return '半年度'
+  if (event.kind === 'adhoc') return '临时调整'
   return event.added.length || event.removed.length ? '季度' : '权重重估'
 }
 
+// 中证事件没有逐条公告可链，链接指向官网指数页（定期调样的样本文件也在该页）。
+function eventSourceLabel(event: Event): string {
+  if (event.kind === 'semi-annual') return '官方样本 ↗'
+  if (event.kind === 'adhoc') return '官网页面 ↗'
+  return '原始公告 ↗'
+}
+
 function eventKindClass(event: Event): string {
-  if (event.kind === 'thematic') return 'bg-brand-soft text-brand'
+  if (event.kind === 'thematic' || event.kind === 'semi-annual') return 'bg-brand-soft text-brand'
   return event.added.length || event.removed.length ? 'bg-canvas text-ink-soft' : 'bg-canvas text-ink-mute'
 }
 
@@ -720,7 +729,7 @@ onMounted(async () => {
               </button>
             </div>
             <span v-if="!entry?.hasWeights" class="text-[11px] text-ink-mute">
-              该指数无完整官方权重，仅提供成分表现
+              {{ entry?.eventCount ? '该指数无完整官方权重，仅提供成分表现' : '该指数暂无已解析调整，仅展示行情' }}
             </span>
           </div>
         </div>
@@ -858,7 +867,7 @@ onMounted(async () => {
                     rel="noreferrer"
                     class="text-brand underline decoration-dotted underline-offset-2"
                   >
-                    原始公告 ↗
+                    {{ eventSourceLabel(event) }}
                   </a>
                   <span v-if="event.effectiveInferred" class="text-[#8a5a05]">生效日由公告日推导</span>
                 </div>
@@ -874,8 +883,12 @@ onMounted(async () => {
           >
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px]">
               <span class="font-semibold">生效 {{ fmtDate(selectedEvent.effectiveDate) }}</span>
-              <span class="text-ink-mute">公告 {{ fmtDate(selectedEvent.announceDate) }}</span>
-              <span class="text-ink-mute">计算 {{ fmtDate(selectedEvent.calcDate) }}</span>
+              <span v-if="selectedEvent.announceDate" class="text-ink-mute">
+                公告 {{ fmtDate(selectedEvent.announceDate) }}
+              </span>
+              <span v-if="selectedEvent.calcDate" class="text-ink-mute">
+                计算 {{ fmtDate(selectedEvent.calcDate) }}
+              </span>
               <span
                 v-if="selectedEvent.added.length"
                 class="rounded-full bg-up/10 px-2 py-0.5 text-[11px] font-medium text-up"
@@ -910,7 +923,7 @@ onMounted(async () => {
               rel="noreferrer"
               class="shrink-0 text-[11.5px] text-brand underline decoration-dotted underline-offset-2"
             >
-              原始公告 ↗
+              {{ eventSourceLabel(selectedEvent) }}
             </a>
           </section>
 
@@ -1050,7 +1063,10 @@ onMounted(async () => {
             </section>
           </template>
 
-          <div v-else-if="!selectedEvent" class="card grid h-48 place-items-center text-[13px] text-ink-mute">
+          <div
+            v-else-if="!selectedEvent && tab !== 'events'"
+            class="card grid h-48 place-items-center text-[13px] text-ink-mute"
+          >
             该指数暂无已解析的调整事件。
           </div>
 
@@ -1298,7 +1314,7 @@ onMounted(async () => {
               </div>
               <PerformanceTable
                 :rows="activeGroupRows"
-                :show-weight="effectiveMemberSide === 'added' ? !!selectedEvent.after : !!selectedEvent.before"
+                :show-weight="effectiveMemberSide === 'added' ? !!selectedEvent?.after : !!selectedEvent?.before"
               />
             </section>
           </template>

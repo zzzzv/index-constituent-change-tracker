@@ -106,17 +106,28 @@ func checkEvent(st *store.Store, code string, ev model.Event, today model.Date) 
 		}
 	}
 	for _, m := range ev.Removed {
-		if !hasQuoteAfter(st, m.Code, model.Date(ev.EffectiveDate)) {
-			return fmt.Sprintf("调出 %s 在生效日之后没有行情", m.Code)
+		last, ok := lastQuoteDate(st, m.Code)
+		if !ok {
+			return fmt.Sprintf("调出 %s 没有任何行情", m.Code)
+		}
+		// 因退市被剔除的样本，行情止于退市日（早于生效日），不属于数据缺失。
+		if last < model.Date(ev.EffectiveDate) {
+			slog.Warn("调出成分在生效日前已退市", "event", ev.ID, "code", m.Code, "last", last)
+			continue
 		}
 	}
 	return ""
 }
 
 func hasQuoteAfter(st *store.Store, code string, date model.Date) bool {
+	last, ok := lastQuoteDate(st, code)
+	return ok && last >= date
+}
+
+func lastQuoteDate(st *store.Store, code string) (model.Date, bool) {
 	series, ok := st.Pick(code)
 	if !ok || len(series.Price) == 0 {
-		return false
+		return 0, false
 	}
-	return series.Price[len(series.Price)-1].Date >= date
+	return series.Price[len(series.Price)-1].Date, true
 }

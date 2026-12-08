@@ -24,21 +24,30 @@ type Series struct {
 	Total  []Bar  `json:"total" msgpack:"total"`                       // 后复权（含股息）
 }
 
+// 指数系列（指数公司）分组名，首页按此分组展示；新增指数公司时在这里补一个。
+const (
+	FamilyHSI = "恒生指数系列"
+	FamilyCSI = "中证指数系列"
+)
+
 // IndexDef 描述支持的指数。
 type IndexDef struct {
 	Code    string
 	Name    string
+	Family  string // 所属指数系列，manifest 里原样传给前端分组
 	SecID   string
 	HasFull bool // 是否有官方全量权重，可冻结成份做对比
 }
 
-// Indices 是 v1 支持的 5 个指数；SecID 已对照东财接口验证。
+// Indices 是支持的指数；SecID 只给东财行情源用，中证指数走官网行情、留空。
 var Indices = []IndexDef{
-	{Code: "HSI", Name: "恒生指数", SecID: "100.HSI", HasFull: true},
-	{Code: "HSCEI", Name: "恒生中国企业指数", SecID: "100.HSCEI", HasFull: true},
-	{Code: "HSTECH", Name: "恒生科技指数", SecID: "124.HSTECH", HasFull: true},
-	{Code: "HSIII", Name: "恒生互联网科技业指数", SecID: "124.HSIII", HasFull: false},
-	{Code: "HSHCI", Name: "恒生医疗保健指数", SecID: "124.HSHCI", HasFull: false},
+	{Code: "HSI", Name: "恒生指数", Family: FamilyHSI, SecID: "100.HSI", HasFull: true},
+	{Code: "HSCEI", Name: "恒生中国企业指数", Family: FamilyHSI, SecID: "100.HSCEI", HasFull: true},
+	{Code: "HSTECH", Name: "恒生科技指数", Family: FamilyHSI, SecID: "124.HSTECH", HasFull: true},
+	{Code: "HSIII", Name: "恒生互联网科技业指数", Family: FamilyHSI, SecID: "124.HSIII", HasFull: false},
+	{Code: "HSHCI", Name: "恒生医疗保健指数", Family: FamilyHSI, SecID: "124.HSHCI", HasFull: false},
+	{Code: "931573", Name: "中证港股通科技指数", Family: FamilyCSI, HasFull: false},
+	{Code: "931637", Name: "中证港股通互联网指数", Family: FamilyCSI, HasFull: false},
 }
 
 // IndexByCode 返回指数定义。
@@ -66,11 +75,19 @@ type Snapshot struct {
 	Groups  map[string]string  `json:"groups,omitempty" msgpack:"groups,omitempty"`
 }
 
+// 事件类型：旗舰检讨、主题指数调整、中证定期调样、中证临时调整。
+const (
+	KindQuarterly  = "quarterly"
+	KindThematic   = "thematic"
+	KindSemiAnnual = "semi-annual"
+	KindAdhoc      = "adhoc"
+)
+
 // Event 是一次指数调整。
 type Event struct {
 	ID                string    `json:"id" msgpack:"id"`
 	IndexCode         string    `json:"indexCode" msgpack:"indexCode"`
-	Kind              string    `json:"kind" msgpack:"kind"` // quarterly | thematic
+	Kind              string    `json:"kind" msgpack:"kind"` // quarterly | thematic | semi-annual
 	AnnounceDate      int       `json:"announceDate" msgpack:"announceDate"`
 	CalcDate          int       `json:"calcDate" msgpack:"calcDate"`
 	EffectiveDate     int       `json:"effectiveDate" msgpack:"effectiveDate"`

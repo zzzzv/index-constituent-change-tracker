@@ -5,6 +5,8 @@ import { decode } from '@msgpack/msgpack'
 export interface IndexEntry {
   code: string
   name: string
+  /** 所属指数系列（指数公司），首页按此分组；旧数据集没有该字段。 */
+  family?: string
   file: string
   hasWeights: boolean
   eventCount: number
@@ -63,7 +65,7 @@ export interface Snapshot {
 export interface Event {
   id: string
   indexCode: string
-  kind: 'quarterly' | 'thematic'
+  kind: 'quarterly' | 'thematic' | 'semi-annual' | 'adhoc'
   announceDate: number
   calcDate: number
   effectiveDate: number
@@ -193,7 +195,13 @@ export function normalizeEvent(raw: Record<string, unknown>): Event {
   return {
     id: String(raw.id ?? ''),
     indexCode: String(raw.indexCode ?? ''),
-    kind: (raw.kind === 'thematic' ? 'thematic' : 'quarterly') as Event['kind'],
+    kind: (raw.kind === 'thematic'
+      ? 'thematic'
+      : raw.kind === 'semi-annual'
+        ? 'semi-annual'
+        : raw.kind === 'adhoc'
+          ? 'adhoc'
+          : 'quarterly') as Event['kind'],
     announceDate: Number(raw.announceDate ?? 0),
     calcDate: Number(raw.calcDate ?? 0),
     effectiveDate: Number(raw.effectiveDate ?? 0),

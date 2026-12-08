@@ -33,6 +33,7 @@ type Options struct {
 type IndexEntry struct {
 	Code       string `json:"code"`
 	Name       string `json:"name"`
+	Family     string `json:"family,omitempty"` // 所属指数系列，首页分组用
 	File       string `json:"file"`
 	HasWeights bool   `json:"hasWeights"`
 	EventCount int    `json:"eventCount"`
@@ -193,6 +194,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 		entry := IndexEntry{
 			Code:       def.Code,
 			Name:       def.Name,
+			Family:     def.Family,
 			File:       name,
 			HasWeights: def.HasFull,
 			EventCount: len(list),
@@ -212,7 +214,37 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 	if err := os.WriteFile(filepath.Join(opt.OutDir, "manifest.json"), append(raw, '\n'), 0o644); err != nil {
 		return nil, err
 	}
+	if err := writeEvents(opt.OutDir, events); err != nil {
+		return nil, err
+	}
 	return manifest, nil
+}
+
+// writeEvents 把原始事件文件一并写进数据集，站点即可直接提供
+// <data-base>/events/<code>.json；本地 ict update --seed-url 用它补齐首次运行的空白数据目录。
+func writeEvents(outDir string, files map[string]*model.EventsFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	dir := filepath.Join(outDir, "events")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	codes := make([]string, 0, len(files))
+	for code := range files {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	for _, code := range codes {
+		raw, err := json.MarshalIndent(files[code], "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, code+".json"), append(raw, '\n'), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func buildCalendar(st *store.Store, start model.Date) []model.Date {
@@ -295,7 +327,9 @@ func alignStock(series *model.Series, calendar []model.Date, index map[model.Dat
 	var (
 		lastPrice, lastTotal float64
 		prevRatio            float64
+		prevRaw, prevAdj     float64
 		splitFactor          = 1.0
+		adjScale             = 1.0
 		lastReal             = startIdx
 	)
 	for i := startIdx; i < len(calendar); i++ {
@@ -305,19 +339,30 @@ func alignStock(series *model.Series, calendar []model.Date, index map[model.Dat
 		if hasRaw && raw > 0 {
 			if hasAdj && adj > 0 {
 				ratio := adj / raw
-				if prevRatio > 0 {
+				if prevRatio > 0 && prevRaw > 0 && prevAdj > 0 {
 					f := ratio / prevRatio
 					if math.Abs(math.Log(f)) >= math.Log(1.15) {
-						splitFactor *= f
+						if math.Abs(math.Log(raw/prevRaw)) < math.Log(1.10) {
+							// 原始价几乎没动、后复权却跳变：是复权基准换了（数据源把新的
+							// 复权因子只套在断点之后），把后续复权值折回旧基准，否则会被
+							// 当成拆股放大，页面出现一天涨跌数倍的假行情。
+							adjScale *= 1 / f
+						} else {
+							// 原始价自己跳变：真实拆股/合股（或拆股叠加当日行情），
+							// 用比例把原始价接回复权口径。
+							splitFactor *= f
+						}
 					}
 				}
 				prevRatio = ratio
+				prevRaw = raw
+				prevAdj = adj
+				lastTotal = adj * adjScale
 			}
 			lastPrice = raw * splitFactor
 			lastReal = i
-		}
-		if hasAdj && adj > 0 {
-			lastTotal = adj
+		} else if hasAdj && adj > 0 {
+			lastTotal = adj * adjScale
 		}
 		prices[i-startIdx] = float32(lastPrice)
 		totals[i-startIdx] = float32(lastTotal)

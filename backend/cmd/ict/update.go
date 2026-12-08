@@ -16,6 +16,7 @@ import (
 	"index-tracker/internal/events"
 	"index-tracker/internal/funds"
 	"index-tracker/internal/model"
+	"index-tracker/internal/source/csindex"
 	"index-tracker/internal/source/eastmoney"
 	"index-tracker/internal/source/hsi"
 	"index-tracker/internal/source/tencent"
@@ -36,7 +37,9 @@ func runUpdate(ctx context.Context, args []string) error {
 	eventsOnly := fs.Bool("events-only", false, "只更新事件，不抓行情也不生成数据集")
 	concurrency := fs.Int("concurrency", 3, "连接数上限")
 	interval := fs.Int("interval", 0, "行情请求最小间隔（毫秒），0 用各源默认值")
-	source := fs.String("source", "auto", "行情源：auto | eastmoney | tencent | xueqiu")
+	until := fs.String("until", "", "行情截止日期（默认今天；指定后可让 asOf 停在该日）")
+	source := fs.String("source", "auto", "行情源：auto | eastmoney | tencent | xueqiu | csindex")
+	seedURL := fs.String("seed-url", os.Getenv("ICT_SEED_URL"), "事件种子地址（站点数据基址，形如 https://data.example.com/）；本地缺事件文件时先从这里补齐")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -45,23 +48,50 @@ func runUpdate(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	end := model.Date(0)
+	if *until != "" {
+		end, err = model.ParseDate(*until)
+		if err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {
 		return err
 	}
 
 	var warnings []string
+	dwell := time.Duration(*interval) * time.Millisecond
+	csiClient := csindex.New()
+	csiClient.SetInterval(dwell)
+
 	mgr := events.New(filepath.Join(*dataDir, "events"), filepath.Join(*dataDir, "cache", "events"), hsi.New())
 	eventFiles, err := mgr.Load()
 	if err != nil {
 		return err
+	}
+	// 首次运行（本地没有事件文件）时先从站点数据集取历史，再由官网增量补新。
+	if *seedURL != "" {
+		seeded, problems := mgr.SeedRemote(ctx, *seedURL)
+		warnings = append(warnings, problems...)
+		if len(seeded) > 0 {
+			slog.Info("已从站点补齐事件", "codes", seeded, "url", *seedURL)
+			eventFiles, err = mgr.Load()
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if !*skipEvents {
 		changed, err := mgr.Update(ctx)
 		if err != nil {
 			return err
 		}
+		csiChanged, err := mgr.UpdateCSI(ctx, csiClient)
+		if err != nil {
+			warnings = append(warnings, "中证调样事件刷新失败: "+err.Error())
+		}
 		warnings = append(warnings, mgr.Warnings...)
-		if changed {
+		if changed || csiChanged {
 			eventFiles, err = mgr.Load()
 			if err != nil {
 				return err
@@ -85,7 +115,6 @@ func runUpdate(ctx context.Context, args []string) error {
 		codes := universe(eventFiles)
 		slog.Info("准备抓取行情", "codes", len(codes), "since", start.String(), "full", *full)
 
-		dwell := time.Duration(*interval) * time.Millisecond
 		eastClient := eastmoney.New(*concurrency)
 		eastClient.SetInterval(dwell)
 		txClient := tencent.New()
@@ -97,6 +126,7 @@ func runUpdate(ctx context.Context, args []string) error {
 			&eastSource{c: eastClient},
 			&tencentSource{c: txClient},
 			&xueqiuSource{c: xqClient},
+			&csiSource{c: csiClient},
 		}
 		sources, err := pickSources(ctx, all, *source)
 		if err != nil {
@@ -104,7 +134,7 @@ func runUpdate(ctx context.Context, args []string) error {
 		}
 		slog.Info("可用行情源", "sources", sourceNames(sources))
 
-		newCodes, err := fetchQuotes(ctx, st, sources, codes, start, *full, *limit)
+		newCodes, err := fetchQuotes(ctx, st, sources, codes, start, end, *full, *limit)
 		if err != nil {
 			return err
 		}
@@ -196,6 +226,7 @@ type quoteResult struct {
 type quoteSource interface {
 	Name() string
 	Supports(code string, index bool) bool
+	Probe(ctx context.Context) error
 	Kline(ctx context.Context, code string, index, adjusted bool, begin, end model.Date) (quoteResult, error)
 }
 
@@ -208,7 +239,16 @@ type eastSource struct{ c *eastmoney.Client }
 
 func (s *eastSource) Name() string { return "eastmoney" }
 
-func (s *eastSource) Supports(string, bool) bool { return true }
+// Supports：个股与有东财 secid 的指数；中证指数走官网行情，不在这里抓。
+func (s *eastSource) Supports(code string, index bool) bool {
+	if !index {
+		return true
+	}
+	def, ok := model.IndexByCode(code)
+	return ok && def.SecID != ""
+}
+
+func (s *eastSource) Probe(ctx context.Context) error { return probeIndex(ctx, s, "HSI") }
 
 func (s *eastSource) Kline(ctx context.Context, code string, index, adjusted bool, begin, end model.Date) (quoteResult, error) {
 	target := eastmoney.StockSecID(code)
@@ -238,6 +278,8 @@ func (s *tencentSource) Supports(code string, index bool) bool {
 	return !index || tencentIndexSupported(code)
 }
 
+func (s *tencentSource) Probe(ctx context.Context) error { return probeIndex(ctx, s, "HSI") }
+
 func (s *tencentSource) Kline(ctx context.Context, code string, index, adjusted bool, begin, end model.Date) (quoteResult, error) {
 	res, err := s.c.Kline(ctx, "hk"+code, adjusted, begin, end)
 	if err != nil {
@@ -250,7 +292,16 @@ type xueqiuSource struct{ c *xueqiu.Client }
 
 func (s *xueqiuSource) Name() string { return "xueqiu" }
 
-func (s *xueqiuSource) Supports(string, bool) bool { return true }
+// Supports：个股与恒生指数（雪球用 HK + 代码）；中证指数雪球没有对应符号。
+func (s *xueqiuSource) Supports(code string, index bool) bool {
+	if !index {
+		return true
+	}
+	def, ok := model.IndexByCode(code)
+	return ok && def.Family == model.FamilyHSI
+}
+
+func (s *xueqiuSource) Probe(ctx context.Context) error { return probeIndex(ctx, s, "HSI") }
 
 func (s *xueqiuSource) Symbol(code string, index bool) string {
 	if index {
@@ -271,6 +322,41 @@ func (s *xueqiuSource) LookupName(ctx context.Context, code string, index bool) 
 	return s.c.Name(ctx, s.Symbol(code, index))
 }
 
+// csiSource 抓中证指数公司官网行情，只服务 FamilyCSI 的指数。
+type csiSource struct{ c *csindex.Client }
+
+func (s *csiSource) Name() string { return "csindex" }
+
+func (s *csiSource) Supports(code string, index bool) bool {
+	def, ok := model.IndexByCode(code)
+	return index && ok && def.Family == model.FamilyCSI
+}
+
+func (s *csiSource) Probe(ctx context.Context) error {
+	code := ""
+	for _, def := range model.Indices {
+		if def.Family == model.FamilyCSI {
+			code = def.Code
+			break
+		}
+	}
+	if code == "" {
+		return fmt.Errorf("没有配置中证指数")
+	}
+	return probeIndex(ctx, s, code)
+}
+
+func (s *csiSource) Kline(ctx context.Context, code string, index, adjusted bool, begin, end model.Date) (quoteResult, error) {
+	if adjusted {
+		return quoteResult{}, fmt.Errorf("%s 是指数，没有复权序列", code)
+	}
+	res, err := s.c.Kline(ctx, code, begin, end)
+	if err != nil {
+		return quoteResult{}, err
+	}
+	return quoteResult{Name: res.Name, Bars: res.Bars}, nil
+}
+
 // pickSources 探测各源可用性；prefer=auto 时保留全部可用源，否则只用指定源。
 func pickSources(ctx context.Context, all []quoteSource, prefer string) ([]quoteSource, error) {
 	if prefer != "" && prefer != "auto" {
@@ -278,18 +364,18 @@ func pickSources(ctx context.Context, all []quoteSource, prefer string) ([]quote
 			if s.Name() != prefer {
 				continue
 			}
-			if err := probe(ctx, s); err != nil {
+			if err := s.Probe(ctx); err != nil {
 				return nil, fmt.Errorf("行情源 %s 不可用: %w", prefer, err)
 			}
 			return []quoteSource{s}, nil
 		}
-		return nil, fmt.Errorf("未知行情源 %q（可选 auto/eastmoney/tencent/xueqiu）", prefer)
+		return nil, fmt.Errorf("未知行情源 %q（可选 auto/eastmoney/tencent/xueqiu/csindex）", prefer)
 	}
 
 	var out []quoteSource
 	var problems []string
 	for _, s := range all {
-		if err := probe(ctx, s); err != nil {
+		if err := s.Probe(ctx); err != nil {
 			slog.Warn("行情源不可用，已跳过", "source", s.Name(), "error", err)
 			problems = append(problems, fmt.Sprintf("%s: %v", s.Name(), err))
 			continue
@@ -302,17 +388,18 @@ func pickSources(ctx context.Context, all []quoteSource, prefer string) ([]quote
 	return out, nil
 }
 
-func probe(ctx context.Context, s quoteSource) error {
+// probeIndex 用指定指数最近 20 天有没有行情来判断源是否可用。
+func probeIndex(ctx context.Context, s quoteSource, code string) error {
 	now := time.Now().In(time.FixedZone("HKT", 8*3600))
 	today := model.Date(now.Year()*10000 + int(now.Month())*100 + now.Day())
 	pctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	res, err := s.Kline(pctx, "HSI", true, false, today.AddDays(-20), today)
+	res, err := s.Kline(pctx, code, true, false, today.AddDays(-20), today)
 	if err != nil {
 		return err
 	}
 	if len(res.Bars) == 0 {
-		return fmt.Errorf("最近 20 天没有 HSI 行情")
+		return fmt.Errorf("最近 20 天没有 %s 行情", code)
 	}
 	return nil
 }
@@ -325,9 +412,12 @@ func sourceNames(sources []quoteSource) []string {
 	return out
 }
 
-func fetchQuotes(ctx context.Context, st *store.Store, sources []quoteSource, codes []string, since model.Date, full bool, limit int) (int, error) {
+func fetchQuotes(ctx context.Context, st *store.Store, sources []quoteSource, codes []string, since, until model.Date, full bool, limit int) (int, error) {
 	now := time.Now().In(time.FixedZone("HKT", 8*3600))
 	today := model.Date(now.Year()*10000 + int(now.Month())*100 + now.Day())
+	if until > 0 && until < today {
+		today = until
+	}
 
 	if limit > 0 && limit < len(codes) {
 		codes = codes[:limit]

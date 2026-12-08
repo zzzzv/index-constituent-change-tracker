@@ -60,9 +60,24 @@ export function shortDate(value: number): string {
   return `${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
+/** 页面上所有时间统一按北京时间（UTC+8）展示，避免浏览器所在时区影响。 */
+export const DISPLAY_TIME_ZONE = 'Asia/Shanghai'
+
 export function fmtDateTime(value: string | null | undefined): string {
   if (!value) return EMPTY
-  return value.replace('T', ' ').slice(0, 16)
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value.replace('T', ' ').slice(0, 16)
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: DISPLAY_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date)
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
 }
 
 export type Tone = 'up' | 'down' | 'flat' | 'mute'

@@ -20,7 +20,7 @@ const aboutActive = computed(() => route.name === 'about')
             </svg>
           </span>
           <span class="hidden text-[15px] font-semibold tracking-tight sm:inline">
-            恒指<span class="text-brand">调整</span>研究
+            指数<span class="text-brand">调整</span>研究
           </span>
         </RouterLink>
 
@@ -77,7 +77,7 @@ const aboutActive = computed(() => route.name === 'about')
       <div
         class="mx-auto flex max-w-[1320px] flex-col gap-1 px-4 py-5 text-[12px] text-ink-mute sm:flex-row sm:items-center sm:justify-between sm:px-6"
       >
-        <span>数据：恒生指数公司公告 · 东方财富公开行情。仅供研究，不构成投资建议。</span>
+        <span>数据：恒生指数公司 · 中证指数公司 · 东方财富 / 腾讯公开行情。仅供研究，不构成投资建议。</span>
         <span>价格指数口径 · 不含股息 · 拆股修正</span>
       </div>
     </footer>

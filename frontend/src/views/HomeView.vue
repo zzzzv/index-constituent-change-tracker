@@ -17,6 +17,19 @@ interface CardData {
   lastEventLabel: string
 }
 
+interface IndexGroup {
+  family: string
+  caption: string
+  eventCount: number
+  cards: CardData[]
+}
+
+/** 分组副标题，仅作展示；没有登记的系列留空即可。 */
+const FAMILY_CAPTIONS: Record<string, string> = {
+  恒生指数系列: 'Hang Seng Indexes',
+  中证指数系列: 'China Securities Index',
+}
+
 const manifest = ref<Manifest | null>(null)
 const cards = ref<CardData[]>([])
 const error = ref('')
@@ -26,6 +39,29 @@ const eventTotal = computed(() => cards.value.reduce((sum, card) => sum + card.e
 const asOf = computed(() => (manifest.value ? fmtDate(manifest.value.asOf) : '—'))
 const generatedAt = computed(() => (manifest.value ? fmtDateTime(manifest.value.generatedAt) : '—'))
 
+/** 有 family 就照用；旧数据集缺字段时按代码前缀兜底，避免全部挤进未知分组。 */
+function familyOf(entry: IndexEntry): string {
+  if (entry.family) return entry.family
+  return entry.code.startsWith('HS') ? '恒生指数系列' : '其他指数'
+}
+
+const groups = computed<IndexGroup[]>(() => {
+  const byFamily = new Map<string, CardData[]>()
+  for (const card of cards.value) {
+    const family = familyOf(card.entry)
+    const list = byFamily.get(family)
+    if (list) list.push(card)
+    else byFamily.set(family, [card])
+  }
+  // Map 保留首次出现的顺序，即 manifest 里指数定义的顺序。
+  return [...byFamily].map(([family, list]) => ({
+    family,
+    caption: FAMILY_CAPTIONS[family] ?? '',
+    eventCount: list.reduce((sum, card) => sum + card.entry.eventCount, 0),
+    cards: list,
+  }))
+})
+
 function lastEventOf(data: IndexData, today: number) {
   const past = data.events.filter((event) => event.effectiveDate <= today)
   const event = past.length ? past[past.length - 1] : data.events[data.events.length - 1]
@@ -33,10 +69,16 @@ function lastEventOf(data: IndexData, today: number) {
   const label =
     event.kind === 'thematic'
       ? '主题调整'
-      : event.added.length || event.removed.length
-        ? '季度检讨'
-        : '仅权重重估'
-  return { date: event.effectiveDate, label }
+      : event.kind === 'semi-annual'
+        ? '定期调样'
+        : event.kind === 'adhoc'
+          ? '临时调整'
+          : event.added.length || event.removed.length
+            ? '季度检讨'
+            : '仅权重重估'
+  // 还没有已生效的事件时，展示的是待生效名单，避免被读成“最近调整”。
+  const pending = past.length === 0 && event.effectiveDate > today
+  return { date: event.effectiveDate, label: pending ? '待生效调样' : label }
 }
 
 onMounted(async () => {
@@ -78,16 +120,10 @@ onMounted(async () => {
         class="pointer-events-none absolute -right-24 -top-28 h-64 w-64 rounded-full bg-brand/[0.07] blur-2xl"
       />
       <div class="relative max-w-3xl">
-        <p class="label text-brand">Hang Seng Indexes · Constituent Changes</p>
+        <p class="label text-brand">Index Constituent Changes</p>
         <h1 class="mt-2 text-[26px] font-semibold tracking-tight sm:text-[30px]">
-          恒生指数成分调整研究
+          指数成分调整研究
         </h1>
-        <p class="mt-2 text-[13.5px] leading-relaxed text-ink-soft">
-          把 2021 年以来的季度检讨、官方权重与港股日线放在一起，回答两个问题：
-          <span class="font-medium text-ink">如果某次调整被取消并从此冻结，指数会怎么走？</span>
-          以及
-          <span class="font-medium text-ink">这次调入、调出的成分后来表现如何？</span>
-        </p>
         <div class="mt-4 flex flex-wrap items-center gap-2 text-[12px]">
           <span class="rounded-full bg-brand-soft px-3 py-1 font-medium text-brand">
             覆盖 {{ manifest?.indices.length ?? 5 }} 个指数
@@ -120,17 +156,33 @@ onMounted(async () => {
       <div v-for="i in 5" :key="i" class="card h-[196px] animate-pulse bg-white/70" />
     </div>
 
-    <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <IndexCard
-        v-for="card in cards"
-        :key="card.entry.code"
-        :entry="card.entry"
-        :close="card.close"
-        :change="card.change"
-        :ytd="card.ytd"
-        :last-event="card.lastEvent"
-        :last-event-label="card.lastEventLabel"
-      />
+    <div v-else class="space-y-8">
+      <section v-for="group in groups" :key="group.family" class="space-y-3.5">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-line pb-2.5">
+          <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <h2 class="text-[16px] font-semibold tracking-tight">{{ group.family }}</h2>
+            <span v-if="group.caption" class="text-[11.5px] tracking-wide text-ink-mute">
+              {{ group.caption }}
+            </span>
+          </div>
+          <span class="text-[11.5px] text-ink-mute">
+            {{ group.cards.length }} 个指数 · {{ fmtInt(group.eventCount) }} 次调整
+          </span>
+        </div>
+
+        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <IndexCard
+            v-for="card in group.cards"
+            :key="card.entry.code"
+            :entry="card.entry"
+            :close="card.close"
+            :change="card.change"
+            :ytd="card.ytd"
+            :last-event="card.lastEvent"
+            :last-event-label="card.lastEventLabel"
+          />
+        </div>
+      </section>
     </div>
 
     <section class="grid gap-4 md:grid-cols-3">
@@ -158,7 +210,7 @@ onMounted(async () => {
     </section>
 
     <p v-if="manifest" class="text-right text-[11.5px] text-ink-mute">
-      数据集生成于 {{ generatedAt }}（UTC） · 行情截至 {{ asOf }}
+      数据集生成于 {{ generatedAt }}（北京时间） · 行情截至 {{ asOf }} · 数据采集自网络，可能不准确。
     </p>
   </div>
 </template>

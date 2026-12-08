@@ -49,7 +49,8 @@ data/
 ```
 
 - 权重单位是百分数（`8.12` 表示 8.12%），Before/After 各自接近 100。
-- `kind`：`quarterly`（旗舰 PDF）或 `thematic`（主题 XLSX）。
+- `kind`：`quarterly`（恒生旗舰 PDF）、`thematic`（恒生主题 XLSX）、`semi-annual`（中证 6/12 月定期调样）或 `adhoc`（中证临时调整，含快速纳入与退市剔除）。
+- 中证历史调样（2020-06 起）来自官网「成分进出记录」导出表，按调整日期合并成事件；`announceDate` / `calcDate` 未公布，留 0。指数发布日的全量纳入不计为事件。
 - `weightOnly` 为 true 表示本次没有成分变化，只有权重重估。
 - 主题指数没有 `before` / `after`，只有 `added` / `removed`；`effectiveInferred` 表示生效日由公告日推导。
 - `calcDate` 是官方计算日；`effectiveDate` 是调整生效日。两者之间权重会随价格漂移。
@@ -68,7 +69,7 @@ data/
   "stocks": "stocks.msgpack",
   "funds": "funds.json",
   "indices": [
-    { "code": "HSI", "name": "恒生指数", "file": "index/HSI.msgpack", "hasWeights": true, "eventCount": 24, "fundCount": 28, "firstEvent": 20210315, "lastEvent": 20261207 }
+    { "code": "HSI", "name": "恒生指数", "family": "恒生指数系列", "file": "index/HSI.msgpack", "hasWeights": true, "eventCount": 24, "fundCount": 28, "firstEvent": 20210315, "lastEvent": 20261207 }
   ],
   "warnings": []
 }
@@ -80,7 +81,7 @@ data/
 { "v": 1, "dates": <bin int32 little-endian, yyyymmdd> }
 ```
 
-交易日历是 5 个指数日线的并集，从 `--since`（默认 2020-06-01）开始。
+交易日历是各指数日线的并集，从 `--since`（默认 2020-06-01）开始。
 
 ### stocks.msgpack
 
@@ -150,7 +151,7 @@ data/
 ```
 
 - `market`：`hk` 港股、`sh` / `sz` 内地场内、`of` 场外；`kind` 为 ETF / LOF / 联接 / 增强 / 指数。
-- `index` 是基金概况里的跟踪指数代码；不在这 5 个指数里的记录也会留在表里作为缓存，但不会进入前端数据集。
+- `index` 是基金概况里的跟踪指数代码；不在 `model.Indices` 里的记录也会留在表里作为缓存，但不会进入前端数据集。
 - `size` 是最新报告期净资产（亿元）；港股 ETF 没有该字段。`fetched` 是内地基金概况的抓取日期，超过 30 天会重抓。
 - 港股同一产品的 HKD/RMB/USD 柜台合并为一条，`counters` 记录柜台数。
 
@@ -169,7 +170,14 @@ data/
 }
 ```
 
-只包含跟踪 5 个指数的记录，按 `size` 降序；没有规模时排在后面。该文件由 `ict build` 从 `data/funds/registry.json` 生成，不访问网络。
+只包含跟踪已支持指数的记录，按 `size` 降序；没有规模时排在后面。该文件由 `ict build` 从 `data/funds/registry.json` 生成，不访问网络。
+
+### events/<CODE>.json
+
+`ict build` 会把源数据里的 `data/events/<CODE>.json` 原样复制到数据集目录，站点因此可以直接提供
+`<data-base>/events/931573.json`。它不是前端渲染用的接口（事件已随 `index/<CODE>.msgpack` 下发），
+而是给全新克隆的本地工作区做种子：`ict update --seed-url <data-base>/` 会为本地缺失的指数下载这些文件，
+已存在的文件不会被覆盖，远端 404 视为尚未发布。格式与源文件一致，见上文「事件文件」。
 
 ## 收益口径
 
@@ -193,7 +201,12 @@ data/
 |ln(ratio_t / ratio_{t-1})| >= ln(1.15)
 ```
 
-视为拆股/合股，更新 `splitFactor *= ratio_t / ratio_{t-1}`；小于阈值的比率变化当作现金分红忽略。这样得到的 `price` 序列在拆股日不会出现假跳空，同时不引入股息。
+视为复权口径变化。再看两边谁在动：
+
+- 原始价几乎不动（`|ln(raw_t / raw_{t-1})| < ln(1.10)`）而后复权跳变：是数据源换了复权基准（雪球 `type=after` 在个别股本变动日会把新因子只套在断点之后），把断点之后的复权值折回旧基准（`adjScale *= 1 / f`），**不**放大原始价；
+- 否则视为真实拆股/合股（或拆股叠加当日行情）：`splitFactor *= ratio_t / ratio_{t-1}`。
+
+比率变化小于阈值时当作现金分红忽略。这样 `price` 在拆股日不会出现假跳空，`total` 在数据源换基准时也不会出现一天数倍的假涨幅。
 
 ### 冻结指数成份
 

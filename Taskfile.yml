@@ -50,7 +50,7 @@ tasks:
       - go run ./cmd/ict update --data ../{{.DATA_DIR}} --out ../{{.OUT_DIR}}
 
   events:
-    desc: 只更新恒生公告事件（使用已有行情）
+    desc: 只更新公告与调样事件（使用已有行情）
     dir: backend
     cmds:
       - go run ./cmd/ict update --data ../{{.DATA_DIR}} --out ../{{.OUT_DIR}} --events-only

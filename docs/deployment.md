@@ -44,6 +44,18 @@ aws s3 sync s3://ict-source/data/ data/ \
   --exclude "cache/*"
 ```
 
+或者从站点数据集只补事件，再由官网抓行情（最少下载，适合先看页面）：
+
+```bash
+cd backend
+go run ./cmd/ict update --data ../data --seed-url https://data.example.com/
+# 也可以用环境变量 ICT_SEED_URL，省掉 --seed-url
+```
+
+站点数据集里带有 `events/<CODE>.json`（`ict build` 生成），本地缺哪个指数的事件文件就从
+`<base>/events/<CODE>.json` 下载补齐，已有文件不会被覆盖；远端 404 视为尚未发布，跳过。
+补完事件后照常走官网增量更新与行情抓取。
+
 或者从零全量回补（约 5-10 分钟，会重新抓一遍行情与公告）：
 
 ```bash
@@ -218,6 +230,8 @@ cd backend && go run ./cmd/ict serve --web ../frontend/dist --data ../data --add
 - 补历史（首次用某个源、或换源后回补）时写入的日期早于 `HistoryMax`，`update` 会自动改走重写 `history.msgpack`，不会因为只写切片而丢数据。
 - 旧的单序列数据会读成 `legacy` 桶；等某个真实源把同样长（或更长）的历史补齐后，`legacy` 在下次重写时自动丢弃。所以升级后的第一次 `update` 会为每个代码回补所选源的全量历史（约 5-10 分钟），之后恢复每日增量。
 - 代价：`data/events/*.json` 不再有 git diff 可查。需要留档就自己定期备份桶里的内容（`aws s3 sync s3://ict-source/data/events/ ./backup/events/`）。
+- 公开桶里的 `events/<CODE>.json` 是 `ict build` 从 `data/events/` 复制的只读副本，供站点与「首次运行」的种子下载使用；**不要只传到公开桶**，下次 `data.yml` 的 `--delete` 同步会按源数据重建。需要长期生效就把 JSON 放进私有桶 `ict-source/data/events/`（或本地 `data/events/` 后跑一次 data 工作流）。
+- 手动补历史事件的流程：把 `931573.json` / `931637.json` 放到 `data/events/`（本地）或 `s3://ict-source/data/events/`（直接上桶）→ 跑 `ict verify` → `ict build` 重新发布 `events/*.json`。
 
 ## 排错
 

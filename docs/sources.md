@@ -36,7 +36,7 @@
 
 ## 1b. 腾讯行情（后备）
 
-`update` 启动时会用最近 20 天的 HSI 日线探测各源，可用的源按 东财 → 腾讯 → 雪球 顺序保留（`--source` 可强制指定单个源）；某个源对同一代码请求失败时顺延到下一个源：
+`update` 启动时会用最近 20 天的 HSI 日线探测各源，可用的源按 东财 → 腾讯 → 雪球 → 中证官网 顺序保留（`--source` 可强制指定单个源）；某个源对同一代码请求失败时顺延到下一个源：
 
 - 原始日线：`GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=hk09988,day,2020-06-01,2026-12-04,1000,`
 - 后复权日线：`.../hkfqkline/get?param=hk09988,day,...,1000,hfq`，返回键为 `hfqday`
@@ -56,6 +56,34 @@
    - 时间戳是香港时间零点，客户端统一按 `Asia/Hong Kong` 换算成 `yyyymmdd`。
 3. 名称：`GET https://stock.xueqiu.com/v5/stock/quote.json?symbol=<SYM>&extend=detail` 的 `data.quote.name`；只在代码还没有名称时调用一次。
 4. 代码在 `series.source` 里记为 `xueqiu`。雪球接口按 cookie 限流，默认 350 ms 间隔、单连接；收到 429/403 冷却 60 秒。
+
+## 1d. 中证指数官网（中证系列）
+
+`GET https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=931637&startDate=20200601&endDate=20261207`
+
+- `data` 是按日期升序的数组，取 `tradeDate`（`yyyymmdd`）与 `close` 两项；`data` 为空表示区间内没有行情。
+- 只服务 `中证指数系列`（`931573` / `931637`），走 `internal/source/csindex`，限速 500 ms/请求，失败按 1s、2s 退避重试 3 次。
+- `update` 用第一个中证指数的最近 20 天日线探测该源；`--source csindex` 可强制只用它。中证指数不配东财 `SecID`，因此东财/腾讯/雪球都不会抓这两个代码。
+- 中证官网数据与东财 `2.<code>` 的收盘一致，可用来手工核对。
+
+### 样本与调样事件
+
+中证不提供历史样本接口，只公布当前样本和“拟生效样本”两份 xls：
+
+- 当前样本：`https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/<code>cons.xls`
+- 拟生效样本：先查 `https://www.csindex.com.cn/csindex-home/indexInfo/index-nicons?indexCode=<code>&fileLang=1`，
+  返回 `data.拟生效文件[0].filePath`（没有该字段说明本轮没有调样），再下载对应 `cons.xls`。
+
+`internal/events/csi.go` 用两份名单做差集，生成 `kind: semi-annual` 的事件，生效日取拟生效文件里的日期。
+中证没有逐指数的公告日期，所以这类事件的 `announceDate` / `calcDate` 为 0（页面显示 “—”）。
+名单在生效日前可能变动，事件会按同 ID 覆盖；生效后不再改动。
+
+由于官方不保留历史名单，过去已经生效的调样无法回溯；事件只能从下一次调样开始积累。
+
+2020-06 起的定期调样与临时调整已一次性导入：数据来自中证官网导出的「成分进出记录」表
+（逐行给出调整日期、证券代码、纳入/剔除），按日期合并成事件写入 `data/events/<code>.json`。
+6 / 12 月记 `semi-annual`，其余日期记 `adhoc`（临时调整：快速纳入、退市剔除、编制方案修订重选）。
+指数发布日（如 `931637` 的 2021-01-11）的全量纳入不算调样，未写入事件。
 
 ## 2. 恒生指数公司媒体中心
 
@@ -100,10 +128,10 @@ PDF 下载后用 `pdftotext -table` 转文本（失败回退 `-layout`），缓�
    返回 `var r = [["000001","HXCZHH","华夏成长混合","混合型-灵活","HUAXIACHENGZHANGHUNHE"], ...]`，
    只取代码、简称、类型。两万多只基金里先筛：
    - 类型以 `指数型` 开头；
-   - 简称包含 `恒生` / `恒指` / `H股` / `国企`（约 300 只，排除 `恒生前海` 这家公司发行的非指数产品）。
+   - 简称包含 `恒生` / `恒指` / `H股` / `国企` / `港股通科技` / `港股通互联网`（约 300 只，排除 `恒生前海` 这家公司发行的非指数产品）。
 2. 单只基金概况：`GET https://fundmobapi.eastmoney.com/FundMApi/FundDetailInformation.ashx?FCODE=<code>`
    返回 `INDEXCODE` / `INDEXNAME`（跟踪标的）、`FTYPE`、`ENDNAV`（净资产）、`ESTABDATE`、`JJGS`（管理人）。
-   `INDEXCODE` 与本站的指数代码完全一致（`HSI` / `HSCEI` / `HSTECH` / `HSIII` / `HSHCI`），
+   `INDEXCODE` 与本站的指数代码完全一致（`HSI` / `HSCEI` / `HSTECH` / `HSIII` / `HSHCI` / `931573` / `931637`），
    因此归类不依赖基金名称，名称只用于减少请求量。
 3. 概况按基金缓存 30 天（`fetched` 字段），只有新基金或过期记录才重新请求；列表每次 `update` 都刷新。
 

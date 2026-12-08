@@ -76,19 +76,19 @@ describe.skipIf(!ready)('真实数据集', () => {
   const calendar = manifest ? loadCalendar(manifest) : []
   const stocks = manifest ? loadStocks(manifest) : null
 
-  it('覆盖 5 个指数且日历非空', () => {
+  it('覆盖恒生与中证共 7 个指数且日历非空', () => {
     expect(manifest!.indices.map((entry) => entry.code).sort()).toEqual(
-      ['HSCEI', 'HSHCI', 'HSI', 'HSIII', 'HSTECH'].sort(),
+      ['HSI', 'HSCEI', 'HSTECH', 'HSIII', 'HSHCI', '931573', '931637'].sort(),
     )
     expect(calendar.length).toBeGreaterThan(1000)
     expect(stocks!.codes.length).toBeGreaterThan(200)
   })
 
-  it('每个指数都有行情与事件，且波幅有限', () => {
+  it('每个指数都有行情，且波幅有限', () => {
     for (const entry of manifest!.indices) {
       const index = loadIndex(entry)
       expect(index.bars.close.length, entry.code).toBe(calendar.length - index.bars.start)
-      expect(index.events.length, entry.code).toBeGreaterThan(0)
+      expect(index.events.length, entry.code).toBe(entry.eventCount)
       const last = index.bars.close[index.bars.close.length - 1]
       expect(last).toBeGreaterThan(100)
       expect(last).toBeLessThan(100000)

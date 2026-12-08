@@ -108,8 +108,8 @@ var hkUnderlying = map[string]string{
 // 解析结果为 0 视为抓取异常，保留旧缓存而不是清空。
 var hkMinProducts = map[string]int{"HSI": 1, "HSCEI": 1, "HSTECH": 1}
 
-// candidates 只保留可能跟踪这 5 个指数的内地基金，避免对两万只基金逐个请求。
-var candidateName = regexp.MustCompile(`恒生|恒指|H股|国企`)
+// candidates 只保留可能跟踪本站指数的内地基金，避免对两万只基金逐个请求。
+var candidateName = regexp.MustCompile(`恒生|恒指|H股|国企|港股通科技|港股通互联网`)
 
 func candidate(item eastmoney.FundItem) bool {
 	return strings.HasPrefix(item.Type, "指数型") &&

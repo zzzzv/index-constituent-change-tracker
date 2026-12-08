@@ -25,7 +25,7 @@ defineProps<{
             class="shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold"
             :class="entry.hasWeights ? 'bg-brand-soft text-brand' : 'bg-canvas text-ink-mute'"
           >
-            {{ entry.hasWeights ? '冻结成份' : '仅成分' }}
+            {{ entry.hasWeights ? '冻结成份' : entry.eventCount ? '仅成分' : '仅行情' }}
           </span>
         </div>
         <p class="mt-0.5 font-mono text-[11.5px] uppercase tracking-wide text-ink-mute">
