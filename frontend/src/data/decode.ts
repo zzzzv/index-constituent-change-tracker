@@ -13,6 +13,7 @@ export interface IndexEntry {
   fundCount: number
   firstEvent?: number
   lastEvent?: number
+  warnings?: string[]
 }
 
 export interface Manifest {

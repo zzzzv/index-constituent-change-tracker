@@ -278,7 +278,9 @@ func (s *tencentSource) Supports(code string, index bool) bool {
 	return !index || tencentIndexSupported(code)
 }
 
-func (s *tencentSource) Probe(ctx context.Context) error { return probeIndex(ctx, s, "HSI") }
+// 腾讯的指数 K 线响应里 qt 是对象，和个股不同，用 hkHSI 探测会解析失败并误判整个源不可用；
+// 改用一个成交活跃的个股（00700 腾讯控股）探活，指数仍由其他源或各自的 Supports 处理。
+func (s *tencentSource) Probe(ctx context.Context) error { return probeStock(ctx, s, "00700") }
 
 func (s *tencentSource) Kline(ctx context.Context, code string, index, adjusted bool, begin, end model.Date) (quoteResult, error) {
 	res, err := s.c.Kline(ctx, "hk"+code, adjusted, begin, end)
@@ -390,11 +392,20 @@ func pickSources(ctx context.Context, all []quoteSource, prefer string) ([]quote
 
 // probeIndex 用指定指数最近 20 天有没有行情来判断源是否可用。
 func probeIndex(ctx context.Context, s quoteSource, code string) error {
+	return probeQuote(ctx, s, code, true)
+}
+
+// probeStock 用个股探活，适合不支持指数或指数响应结构不稳定的源。
+func probeStock(ctx context.Context, s quoteSource, code string) error {
+	return probeQuote(ctx, s, code, false)
+}
+
+func probeQuote(ctx context.Context, s quoteSource, code string, index bool) error {
 	now := time.Now().In(time.FixedZone("HKT", 8*3600))
 	today := model.Date(now.Year()*10000 + int(now.Month())*100 + now.Day())
 	pctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	res, err := s.Kline(pctx, code, true, false, today.AddDays(-20), today)
+	res, err := s.Kline(pctx, code, index, false, today.AddDays(-20), today)
 	if err != nil {
 		return err
 	}

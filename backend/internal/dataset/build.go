@@ -31,15 +31,16 @@ type Options struct {
 
 // IndexEntry 是 manifest 里的指数条目。
 type IndexEntry struct {
-	Code       string `json:"code"`
-	Name       string `json:"name"`
-	Family     string `json:"family,omitempty"` // 所属指数系列，首页分组用
-	File       string `json:"file"`
-	HasWeights bool   `json:"hasWeights"`
-	EventCount int    `json:"eventCount"`
-	FundCount  int    `json:"fundCount"`
-	FirstEvent int    `json:"firstEvent,omitempty"`
-	LastEvent  int    `json:"lastEvent,omitempty"`
+	Code       string   `json:"code"`
+	Name       string   `json:"name"`
+	Family     string   `json:"family,omitempty"` // 所属指数系列，首页分组用
+	File       string   `json:"file"`
+	HasWeights bool     `json:"hasWeights"`
+	EventCount int      `json:"eventCount"`
+	FundCount  int      `json:"fundCount"`
+	FirstEvent int      `json:"firstEvent,omitempty"`
+	LastEvent  int      `json:"lastEvent,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"` // 只与该指数相关的数据问题，展示在对应指数页
 }
 
 // Manifest 是前端入口。
@@ -129,16 +130,27 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 
 	// 个股
 	codes := collectCodes(events)
+	owners := collectCodeOwners(events)
+	indexWarnings := map[string][]string{}
+	// 个股层面的问题归到引用它的指数，避免首页显示与当前页无关的提示。
+	warnCode := func(code, message string) {
+		for _, idx := range owners[code] {
+			indexWarnings[idx] = append(indexWarnings[idx], message)
+		}
+		if len(owners[code]) == 0 {
+			manifest.Warnings = append(manifest.Warnings, message)
+		}
+	}
 	stocksData := stocksFile{V: 1}
 	for _, code := range codes {
 		series, ok := st.Pick(code)
 		if !ok {
-			manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("%s 在行情里缺失", code))
+			warnCode(code, fmt.Sprintf("%s 在行情里缺失", code))
 			continue
 		}
 		col, ok := alignStock(series, calendar, index)
 		if !ok {
-			manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("%s 在 %s 之后没有行情", code, calendar[0]))
+			warnCode(code, fmt.Sprintf("%s 在 %s 之后没有行情", code, calendar[0]))
 			continue
 		}
 		stocksData.Codes = append(stocksData.Codes, code)
@@ -171,7 +183,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 				ev.Before.Weights = kept
 				ev.Before.Names = keepKnownNames(ev.Before.Names, kept)
 				if dropped > 0 {
-					manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("%s %s 有 %d 只成分缺少行情，已从快照剔除", def.Code, ev.ID, dropped))
+					indexWarnings[def.Code] = append(indexWarnings[def.Code], fmt.Sprintf("%s %s 有 %d 只成分缺少行情，已从快照剔除", def.Code, ev.ID, dropped))
 				}
 			}
 			if ev.After != nil {
@@ -179,7 +191,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 				ev.After.Weights = kept
 				ev.After.Names = keepKnownNames(ev.After.Names, kept)
 				if dropped > 0 {
-					manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("%s %s 有 %d 只成分缺少行情，已从快照剔除", def.Code, ev.ID, dropped))
+					indexWarnings[def.Code] = append(indexWarnings[def.Code], fmt.Sprintf("%s %s 有 %d 只成分缺少行情，已从快照剔除", def.Code, ev.ID, dropped))
 				}
 			}
 			applyQuoteNames(st, &ev)
@@ -199,6 +211,7 @@ func Build(st *store.Store, events map[string]*model.EventsFile, opt Options) (*
 			HasWeights: def.HasFull,
 			EventCount: len(list),
 			FundCount:  fundCounts[def.Code],
+			Warnings:   indexWarnings[def.Code],
 		}
 		if len(list) > 0 {
 			entry.FirstEvent = list[0].EffectiveDate
@@ -293,6 +306,48 @@ func collectCodes(events map[string]*model.EventsFile) []string {
 		out = append(out, code)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// collectCodeOwners 记录每个成分股被哪些指数的事件引用，用于把个股层面的
+// 数据缺失警告归到受影响的指数，而不是让所有页面都看到。
+func collectCodeOwners(events map[string]*model.EventsFile) map[string][]string {
+	owners := map[string]map[string]bool{}
+	add := func(code, index string) {
+		if owners[code] == nil {
+			owners[code] = map[string]bool{}
+		}
+		owners[code][index] = true
+	}
+	for index, file := range events {
+		for _, ev := range file.Events {
+			for _, m := range ev.Added {
+				add(m.Code, index)
+			}
+			for _, m := range ev.Removed {
+				add(m.Code, index)
+			}
+			if ev.Before != nil {
+				for code := range ev.Before.Weights {
+					add(code, index)
+				}
+			}
+			if ev.After != nil {
+				for code := range ev.After.Weights {
+					add(code, index)
+				}
+			}
+		}
+	}
+	out := make(map[string][]string, len(owners))
+	for code, set := range owners {
+		list := make([]string, 0, len(set))
+		for index := range set {
+			list = append(list, index)
+		}
+		sort.Strings(list)
+		out[code] = list
+	}
 	return out
 }
 

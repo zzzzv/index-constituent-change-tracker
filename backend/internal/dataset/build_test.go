@@ -114,3 +114,35 @@ func TestAlignStockHandlesBreakThenSplit(t *testing.T) {
 	assertSeries(t, decodeF32(t, col.Price), []float64{10, 10, 10, 10, 10})
 	assertSeries(t, decodeF32(t, col.Total), []float64{10, 10, 10, 10, 10})
 }
+
+func TestCollectCodeOwners(t *testing.T) {
+	files := map[string]*model.EventsFile{
+		"931637": {
+			Code: "931637",
+			Events: []model.Event{{
+				ID:        "931637-20220613-semi-annual",
+				IndexCode: "931637",
+				Added:     []model.Member{{Code: "00020"}},
+				Removed:   []model.Member{{Code: "01089"}},
+			}},
+		},
+		"931573": {
+			Code: "931573",
+			Events: []model.Event{{
+				ID:        "931573-20221212-semi-annual",
+				IndexCode: "931573",
+				Added:     []model.Member{{Code: "00020"}},
+			}},
+		},
+	}
+	owners := collectCodeOwners(files)
+	if got := owners["00020"]; len(got) != 2 || got[0] != "931573" || got[1] != "931637" {
+		t.Fatalf("00020 owners = %v", got)
+	}
+	if got := owners["01089"]; len(got) != 1 || got[0] != "931637" {
+		t.Fatalf("01089 owners = %v", got)
+	}
+	if got := owners["99999"]; len(got) != 0 {
+		t.Fatalf("unknown code owners = %v", got)
+	}
+}

@@ -735,7 +735,7 @@ onMounted(async () => {
         </div>
       </section>
 
-      <WarningBar v-if="manifest?.warnings?.length" :warnings="manifest.warnings" />
+      <WarningBar v-if="entry?.warnings?.length" :warnings="entry.warnings" />
       <div
         v-if="tab !== 'funds' && eventWarnings.length"
         class="rounded-card border border-warn/30 bg-warn/[0.07] px-4 py-3 text-[12.5px] leading-relaxed text-[#8a5a05]"
