@@ -51,6 +51,28 @@ describe('simulateCounterfactual', () => {
     expect(b.endWeight).toBeCloseTo(1 / 3, 10)
   })
 
+  it('only marks members stale after more than five missing trading days', () => {
+    const longCalendar = Array.from({ length: 12 }, (_, i) => 20260101 + i)
+    const longIndex = new Float32Array(12).fill(100)
+    const makeStocks = (lastReal: number): StocksData => ({
+      ...stocks,
+      series: [
+        { start: 0, lastReal: 11, price: new Float32Array(12).fill(10), total: new Float32Array(12).fill(10) },
+        { start: 0, lastReal, price: new Float32Array(12).fill(10), total: new Float32Array(12).fill(10) },
+      ],
+    })
+
+    const recent = makeStocks(6) // 落后 5 个交易日：仍不算中止
+    const recentSim = simulateCounterfactual(quarterlyEvent(), longCalendar, longIndex, 0, recent)!
+    expect(recentSim.holdings.find((h) => h.code === '00002')!.dead).toBe(false)
+    const recentPerf = analyzeEventPerformance(quarterlyEvent(), longCalendar, longIndex, 0, recent, 'price')!
+    expect(recentPerf.removed.members[0].dead).toBe(false)
+
+    const old = makeStocks(5) // 落后 6 个交易日：行情中止
+    const oldSim = simulateCounterfactual(quarterlyEvent(), longCalendar, longIndex, 0, old)!
+    expect(oldSim.holdings.find((h) => h.code === '00002')!.dead).toBe(true)
+  })
+
   it('skips members without a price on the calculation day', () => {
     const late = {
       ...stocks,

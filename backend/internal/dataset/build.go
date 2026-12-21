@@ -265,7 +265,9 @@ func buildCalendar(st *store.Store, start model.Date) []model.Date {
 	for _, def := range model.Indices {
 		if series, ok := st.Pick(def.Code); ok {
 			for _, b := range series.Price {
-				if b.Date >= start {
+				// 个别源会在周末/休市日给出脏数据（例如周六收盘），混进日历会把
+				// 所有个股都推后一天并误标成“行情中止”，这里直接过滤掉周末。
+				if b.Date >= start && isTradingDay(b.Date) {
 					set[b.Date] = true
 				}
 			}
@@ -277,6 +279,11 @@ func buildCalendar(st *store.Store, start model.Date) []model.Date {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
+}
+
+func isTradingDay(d model.Date) bool {
+	wd := d.Time().Weekday()
+	return wd != time.Saturday && wd != time.Sunday
 }
 
 func collectCodes(events map[string]*model.EventsFile) []string {

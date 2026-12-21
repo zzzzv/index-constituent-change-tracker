@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"index-tracker/internal/model"
+	"index-tracker/internal/store"
 )
 
 func decodeF32(t *testing.T, raw []byte) []float32 {
@@ -113,6 +114,31 @@ func TestAlignStockHandlesBreakThenSplit(t *testing.T) {
 	// 第 3 天复权基准跳 3 倍（折回），第 4 天原始价腰斩（拆股 2 倍）。
 	assertSeries(t, decodeF32(t, col.Price), []float64{10, 10, 10, 10, 10})
 	assertSeries(t, decodeF32(t, col.Total), []float64{10, 10, 10, 10, 10})
+}
+
+func TestBuildCalendarSkipsWeekend(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	// 2026-12-11 周五，12-12 周六，12-14 周一；周六脏数据不能进入日历。
+	bars := []model.Bar{
+		{Date: 20261211, Close: 100},
+		{Date: 20261212, Close: 101},
+		{Date: 20261214, Close: 102},
+	}
+	st.Merge("HSI", "恒生指数", "xueqiu", bars, nil)
+
+	got := buildCalendar(st, 20261201)
+	want := []model.Date{20261211, 20261214}
+	if len(got) != len(want) {
+		t.Fatalf("calendar = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("calendar = %v, want %v", got, want)
+		}
+	}
 }
 
 func TestCollectCodeOwners(t *testing.T) {

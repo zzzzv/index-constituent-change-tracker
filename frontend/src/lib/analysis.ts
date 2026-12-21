@@ -168,13 +168,20 @@ export function simulateCounterfactual(
       name: h.name,
       startWeight: holdings.find((item) => item.code === h.code)?.weight ?? h.weight,
       endWeight: h.weight,
-      dead: h.lastReal < calendar.length - 1,
+      dead: isStale(h.lastReal, calendar.length),
       lastReal: h.lastReal,
     })),
     missing,
     days,
     metrics,
   }
+}
+
+/** 最后一个真实成交日落后超过这么多个交易日，才视为行情中止（长期停牌/退市）；短期停牌或抓取滞后不算。 */
+export const STALE_TRADING_DAYS = 5
+
+function isStale(lastReal: number, calendarLength: number): boolean {
+  return lastReal < calendarLength - 1 - STALE_TRADING_DAYS
 }
 
 export const HORIZONS: { label: string; days: number | null }[] = [
@@ -275,7 +282,7 @@ function buildGroup(
       sinceReturn: curve[curve.length - 1] / 100 - 1,
       excessSince: null,
       maxDrawdown: maxDrawdown(curve),
-      dead: stock.lastReal < calendar.length - 1,
+      dead: isStale(stock.lastReal, calendar.length),
       lastReal: stock.lastReal,
     })
   }

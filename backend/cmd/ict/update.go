@@ -441,21 +441,121 @@ func fetchQuotes(ctx context.Context, st *store.Store, sources []quoteSource, co
 
 	f := &fetcher{st: st, sources: sources, since: since, full: full, today: today, fails: map[string]int{}}
 
-	for i, j := range jobs {
-		select {
-		case <-ctx.Done():
-			return f.newCodes, ctx.Err()
-		default:
+	// 单个源连续失败达到 maxSourceFails 后会在本轮回退跳过。如果一整轮就此结束，
+	// 排在后面的代码会永远停在旧日期；这里对失败的代码再补抓几轮，并在轮间清空
+	// 连续失败计数、倒序处理，让被限流截断的尾部代码也能轮到。
+	pending := jobs
+	for pass := 0; pass < maxFetchPasses && len(pending) > 0; pass++ {
+		if pass > 0 {
+			slog.Info("重试失败代码", "pass", pass+1, "codes", len(pending))
+			if err := waitRetry(ctx, fetchRetryDelay(pass)); err != nil {
+				return f.newCodes, err
+			}
+			f.resetFails()
+			reverseJobs(pending)
 		}
-		if err := f.one(ctx, j); err != nil {
-			slog.Error("抓取失败", "code", j.code, "error", err)
-			continue
+		failed := make([]quoteJob, 0)
+		for i, j := range pending {
+			select {
+			case <-ctx.Done():
+				return f.newCodes, ctx.Err()
+			default:
+			}
+			if err := f.one(ctx, j); err != nil {
+				slog.Error("抓取失败", "code", j.code, "pass", pass+1, "error", err)
+				failed = append(failed, j)
+				continue
+			}
+			if (i+1)%25 == 0 || i+1 == len(pending) {
+				slog.Info("抓取进度", "pass", pass+1, "done", i+1, "total", len(pending))
+			}
 		}
-		if (i+1)%25 == 0 || i+1 == len(jobs) {
-			slog.Info("抓取进度", "done", i+1, "total", len(jobs))
+		pending = failed
+	}
+	if len(pending) > 0 {
+		latest := latestSeriesDate(st)
+		cutoff := latest.AddDays(-14)
+		var recent, old []string
+		for _, j := range pending {
+			last := lastKnownDate(st, j.code)
+			// 从未抓到过或近期还在交易的代码失败，说明数据可能停在半截；
+			// 早已退市的代码失败是常态，不阻塞整次更新。
+			if last == 0 || last >= cutoff {
+				recent = append(recent, j.code)
+			} else {
+				old = append(old, j.code)
+			}
+		}
+		if len(recent) > 0 {
+			return f.newCodes, fmt.Errorf("%d 只代码行情未更新（已重试 %d 轮）: %s", len(recent), maxFetchPasses, strings.Join(recent, ", "))
+		}
+		if len(old) > 0 {
+			slog.Warn("以下退市/长期停牌代码抓取失败，已忽略", "codes", strings.Join(old, ", "))
 		}
 	}
 	return f.newCodes, nil
+}
+
+// maxFetchPasses 是一轮抓取后对失败代码补抓的总轮数（含首轮）。
+const maxFetchPasses = 3
+
+// fetchRetryDelay 在补抓轮次之间等待，给数据源的限流冷却留出恢复时间；测试可覆盖。
+var fetchRetryDelay = func(pass int) time.Duration {
+	return time.Duration(pass) * 15 * time.Second
+}
+
+func waitRetry(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func reverseJobs(jobs []quoteJob) {
+	for i, j := 0, len(jobs)-1; i < j; i, j = i+1, j-1 {
+		jobs[i], jobs[j] = jobs[j], jobs[i]
+	}
+}
+
+func (f *fetcher) resetFails() {
+	for name := range f.fails {
+		delete(f.fails, name)
+	}
+}
+
+func latestSeriesDate(st *store.Store) model.Date {
+	var latest model.Date
+	for _, buckets := range st.Series {
+		for _, series := range buckets {
+			if n := len(series.Price); n > 0 && series.Price[n-1].Date > latest {
+				latest = series.Price[n-1].Date
+			}
+			if n := len(series.Total); n > 0 && series.Total[n-1].Date > latest {
+				latest = series.Total[n-1].Date
+			}
+		}
+	}
+	return latest
+}
+
+func lastKnownDate(st *store.Store, code string) model.Date {
+	var last model.Date
+	for _, series := range st.Series[code] {
+		if n := len(series.Price); n > 0 && series.Price[n-1].Date > last {
+			last = series.Price[n-1].Date
+		}
+		if n := len(series.Total); n > 0 && series.Total[n-1].Date > last {
+			last = series.Total[n-1].Date
+		}
+	}
+	return last
 }
 
 // maxSourceFails 是单个源连续失败多少次后本轮回退到下一个源。
